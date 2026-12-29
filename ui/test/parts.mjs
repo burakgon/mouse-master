@@ -29,6 +29,17 @@ export const parts = {
     await t.is('and then who it is', () => get().at === 'home' && stage.word === 'Desk mouse' && column.ids().length === 9);
   }) },
 
+  /** While the list comes out of the mouse much is told that has nothing to do with it. */
+  rain: { how: { keep: null }, run: with_(async (t) => {
+    await t.go(2000);
+    await t.is('the first lines fall', () => get().at === 'home' && first.makes && !!document.querySelector('.row.come') && !!document.querySelector('.row.wait'));
+    await t.run(() => { set({ lights: get().lights + 1 }), (agent.state.devices[0].battery = { percent: 61, charging: false }), agent.push(); });
+    await t.is('and nothing that is told ends that', () => agent.state.devices[0].battery.percent === 61 && first.makes && !!document.querySelector('.row.wait'));
+    await t.go(700);
+    await t.is('until all are there', () => !first.makes && !document.querySelector('.wait') && column.ids().length === 9);
+    await t.is('and the words below', () => document.querySelectorAll('.tab').length === 6);
+  }) },
+
   asked: { how: { keep: null, url: 'news=1.1.0&show=news' }, run: with_(async (t) => {
     await t.is('they meet first', () => get().at === 'learn');
     await t.go(4000);
@@ -231,7 +242,7 @@ export const parts = {
   }) },
 
   locked: { how: { keep: null, url: 'locked' }, run: with_(async (t) => {
-    await t.is('it has to be allowed', () => get().at === 'home' && !!row('hears') && !!row('presses') && column.ids().length === 9);
+    await t.is('it has to be allowed', () => get().at === 'home' && !first.makes && !!row('hears') && !!row('presses') && column.ids().length === 9);
     await t.tap('[data-id=hears] .small');
     await t.is('the first', () => asked('allow').name === 'hear' && !row('hears') && !!row('presses'));
     await t.tap('[data-id=presses] .small');

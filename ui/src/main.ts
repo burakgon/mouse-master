@@ -7,7 +7,7 @@ import { h } from './kit/dom';
 import { clamp, Spring } from './kit/spring';
 import { Glass } from './glass/glass';
 import { Stage, type Pose } from './stage';
-import { Column, does, SAYS } from './column';
+import { Column, does, inTheWay, SAYS } from './column';
 import { First } from './first';
 import { Drips } from './drips';
 import { Picker } from './picker';
@@ -265,7 +265,7 @@ let last: Page = 'home';
 const picker = new Picker(glass, drips, {
   // Everything else makes room: there are only the names, and the glass that shows whose they are.
   opens() {
-    if (first.makes) first.stop();
+    if (first.makes) hurries();
     mean(null);
     column.there(false);
     glass.bold.go(0, [16, 1]);
@@ -345,12 +345,17 @@ const first = new First(glass, stage, column, drips, (meets) => {
   // The words that say what else there is are the last drop.
   if (meets) tabs.born(() => first.spot(null), get());
   around(get());
-  const name = later;
-  later = null;
-  if (name) after(meets ? 1100 : 300, () => ears.shows(name));
+  asked(meets ? 1100 : 300);
 });
 /** What somebody has asked to see while the two were still meeting. */
 let later: string | null = null;
+function asked(ms: number) {
+  const name = later;
+  later = null;
+  if (name) after(ms, () => ears.shows(name));
+}
+/** Whoever goes on before the list is done does not wait for the rest of it, and no longer wants to see what was asked for before. */
+const hurries = () => (first.stop(), (later = null));
 
 function mean(id: string | null) {
   if (id === meant) return;
@@ -561,7 +566,9 @@ listen((s, was) => {
   if (moved || other || s.app !== was.app) stops();
   // Where only a button is added the glass does not have to become a drop first.
   if (other) glass.take(m.shape, true, glass.coming.shape.outline === m.shape.outline ? 0.22 : 1), mean(null);
-  if (s.at !== 'learn' && first.makes && !first.goes) first.stop();
+  // While a list is being made much is told that has nothing to do with it. Only what makes another one of it ends that before its time.
+  const anew = moved || other || s.os !== was.os || s.follows !== was.follows;
+  if (s.at !== 'learn' && first.makes && !first.goes && (anew || s.app !== was.app || inTheWay(s) !== inTheWay(was))) moved ? hurries() : (first.stop(), asked(300));
   // Another page comes out of the glass, and the light has the colour of what it is about.
   const [a, b] = [under(was), under(s)];
   if (a !== b && s.at !== 'learn' && was.at !== 'learn') from ??= { out: part(s), a: 1.2, first: 0.09, last: 0.15, back: !!a && !!b && pages(s).indexOf(b) < pages(s).indexOf(a) };
@@ -575,7 +582,7 @@ listen((s, was) => {
     // It is switched on: the light comes back into its glass.
     if (alive(s) && !turned && m.here !== w.here) (from.a = 1.5), (stage.word = ''), glass.flare(3.4), glass.hit(0, 0, 2.4), drip(0.07);
   }
-  if (moved || other || s.os !== was.os || s.follows !== was.follows) {
+  if (anew) {
     meant = null;
     if (!first.makes) column.there(true);
     if (looks && !moved) column.retext();

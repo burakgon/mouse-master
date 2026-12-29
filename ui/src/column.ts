@@ -61,6 +61,14 @@ export function does(k: Control, s = get()): { id: string | undefined; name: str
   const b = bound(k.id, mainWay(k), s);
   return { id: b.id, name: none(b.id) ? 'Nothing' : nameOf(b.id, s.os), own: special(k, s), also: moved(k, s) };
 }
+/** What has to be done first takes the place of the list, or stands above it. */
+export const inTheWay = (s: State) => [s.hears, s.presses, s.rivals.length, !mouse(s).id].join();
+/** It looks like the other one from now on. A line that is still on its way as a drop stays empty until that has landed. */
+function dress(el: HTMLElement, to: HTMLElement) {
+  const keeps = ['wait', 'come'].filter((c) => el.classList.contains(c));
+  el.className = to.className;
+  el.classList.add(...keeps);
+}
 const TICK = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="m3.4 8.4 3.1 3.1 6.1-7"/></svg>';
 
 export class Column {
@@ -198,7 +206,7 @@ export class Column {
       land: () => {
         const at = to();
         if (!this.exists) this.born(at);
-        el.classList.remove('wait'), el.classList.add('come');
+        el.classList.remove('wait'), el.classList.add('come'), after(700, () => el.classList.remove('come'));
         Object.assign(this.glass.knock, { x: at[0], y: at[1], r: 0, a: 1 });
         arrives(high);
       },
@@ -291,9 +299,8 @@ export class Column {
     this.was = s;
     if ((s.at === 'home' || s.at === 'part') && (s.app !== was.app || s.sets !== was.sets || s.lights !== was.lights)) this.appRow(s);
     // What is in the way comes and goes by itself, and so does an update.
-    const asks = (x: State) => [x.hears, x.presses, x.rivals.length, !mouse(x).id].join();
     const tells = (x: State) => JSON.stringify([x.hears, x.presses, x.update?.phase, x.update?.available, x.update?.progress, x.paused, x.start]);
-    if ((s.at === 'home' && asks(s) !== asks(was)) || (s.at === 'settings' && tells(s) !== tells(was) && !this.body.querySelector('.held, .ask'))) return void this.again();
+    if ((s.at === 'home' && inTheWay(s) !== inTheWay(was)) || (s.at === 'settings' && tells(s) !== tells(was) && !this.body.querySelector('.held, .ask'))) return void this.again();
     if (!mouse(s).id && s.at === 'home') return;
     if (s.at === 'home') (this.rows = []), this.values(this.home(s));
     else if (s.at === 'part' && s.many) this.links(s);
@@ -525,7 +532,7 @@ export class Column {
       const to = has.get(el.dataset.id!);
       if (!to || to === el) continue;
       if (tail(el) === tail(to)) {
-        el.className = to.className;
+        dress(el, to);
         continue;
       }
       const wait = i++ * 34;
@@ -539,7 +546,7 @@ export class Column {
   }
   private swap(el: HTMLElement, to: HTMLElement) {
     if (!el.isConnected) return;
-    el.className = to.className;
+    dress(el, to);
     const [a, b] = [el.querySelector('.val')!, to.querySelector('.val')!];
     if (a.textContent !== b.textContent) {
       const [was, is] = [a.lastElementChild as HTMLElement, h('em.fresh', null, b.textContent)];
