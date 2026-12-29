@@ -243,11 +243,11 @@ impl Executor {
         }
     }
 
-    async fn hypr(&self, dispatcher: &str) {
+    async fn hypr(&self, lua: &str, before: &str) {
         match hyprland::Instance::find() {
             Some(instance) => {
-                if let Err(e) = instance.dispatch(dispatcher).await {
-                    warn!("hyprland dispatch {dispatcher:?} failed: {e}");
+                if let Err(e) = instance.dispatch(lua, before).await {
+                    warn!("Hyprland doesn't do {before:?}: {e}");
                 }
             }
             None => warn!("Hyprland is not running"),
@@ -340,22 +340,15 @@ impl Executor {
                 self.kde_shortcut(component, name).await;
             }
             Desktop::Hyprland => match op {
-                Overview => self.hypr("hyprexpo:expo toggle").await,
-                WorkspaceLeft => self.hypr("workspace e-1").await,
-                WorkspaceRight => self.hypr("workspace e+1").await,
-                WindowToNextWorkspace => self.hypr("movetoworkspace e+1").await,
-                WindowToPreviousWorkspace => self.hypr("movetoworkspace e-1").await,
-                CloseWindow => self.hypr("killactive").await,
-                MaximizeWindow => self.hypr("fullscreen 1").await,
-                FullscreenWindow => self.hypr("fullscreen 0").await,
-                TileLeft => self.hypr("movewindow l").await,
-                TileRight => self.hypr("movewindow r").await,
-                ToggleFloating => self.hypr("togglefloating").await,
                 AppLauncher | Search => self.launcher().await,
                 LockScreen => self.shell("loginctl lock-session").await,
                 Screenshot => self.screenshot(false).await,
                 ScreenshotRegion => self.screenshot(true).await,
-                _ => {}
+                op => {
+                    if let Some((lua, before)) = hyprland::action(op) {
+                        self.hypr(lua, before).await;
+                    }
+                }
             },
             Desktop::Gnome => match op {
                 Overview | Search => self.keys(&[K::KEY_LEFTMETA]),

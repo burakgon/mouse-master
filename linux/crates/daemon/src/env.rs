@@ -116,12 +116,10 @@ pub async fn session_environment(conn: Option<&zbus::Connection>) -> HashMap<Str
 /// Runs a shell command detached from the service.
 pub async fn spawn_shell(conn: Option<&zbus::Connection>, desktop: Desktop, command: &str) {
     if desktop == Desktop::Hyprland {
-        // Let the compositor start it: correct environment, window rules apply.
         if let Some(instance) = hyprland::Instance::find() {
-            match instance.request(&format!("dispatch exec {command}")).await {
-                Ok(reply) if reply.trim() == "ok" => return,
-                Ok(reply) => warn!("hyprland exec failed: {reply}"),
-                Err(e) => warn!("hyprland exec failed: {e}"),
+            match instance.exec(command).await {
+                Ok(()) => return,
+                Err(e) => warn!("Hyprland doesn't start {command:?}: {e}"),
             }
         }
     }
