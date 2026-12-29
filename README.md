@@ -14,7 +14,7 @@
   <sub>Free and open source. For macOS 14 or later, and for every Linux. <a href="CHANGELOG.md">What is new</a></sub>
 </p>
 
-Hold the right button and move, and you go through your tabs. Press the wheel, and it types your address. Open Blender, and the same buttons undo and redo. Your mouse could do that all along: it only had nobody to tell it.
+Hold the right button and move, and you go through your tabs. Press the wheel, and the music starts. Open Blender, and the same buttons undo and redo. Your mouse could do that all along: it only had nobody to tell it.
 
 Mouse Master is a small app for macOS and Linux, and it works with every mouse. There is no account to make, nothing to pay, and nobody who listens.
 
@@ -49,7 +49,7 @@ Some mice can do more, and there Mouse Master speaks their own language. So far 
 
 **Hold it and move.** Up, down, left and right are four more things that one button can do: go through desktops, tabs or windows, make it louder, move the page, zoom. A press is still a press.
 
-**Press it.** About a hundred things to choose from, and your own: keys, a text, an app, a file, a page, a command, a shortcut of macOS. Type a few letters, and it is found.
+**Press it.** There is much to choose from, and your own: keys, an app, a file, a page, a command, and on a Mac a text to type or a shortcut of macOS. Type a few letters, and it is found.
 
 <p align="center">
   <img src="docs/pictures/row.webp" width="100%" alt="Several things in a row, like beads on a string: copy, wait 0.2 seconds, new tab, paste, return." />
