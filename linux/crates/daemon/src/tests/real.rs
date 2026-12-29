@@ -10,6 +10,7 @@ use evdev::{AttributeSet, BusType, Device, EventType, InputEvent, InputId, KeyCo
 
 use super::*;
 use crate::devices::{kernel, mice};
+use crate::input::{InputSink, POINTER_NAME, VirtualInput, WHEEL_UNIT};
 
 /// The hand, and the mouse in it.
 struct Hand {
@@ -203,6 +204,24 @@ async fn stopped_or_away() {
     until_taken(&h, &hand, true).await;
     stop(&h, &hand.id).await;
     assert!(!hand.is_taken(), "whoever is told that it has stopped can count on it");
+}
+
+#[tokio::test]
+#[ignore = "needs /dev/uinput"]
+async fn zooming_is_one_story() {
+    let input = VirtualInput::new().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Of all that there are, the newest one is ours.
+    let pointer = evdev::enumerate().filter(|(_, d)| d.name() == Some(POINTER_NAME)).max_by_key(|(p, _)| {
+        let node = p.file_name().unwrap().to_string_lossy().into_owned();
+        node.trim_start_matches("event").parse::<u32>().unwrap()
+    });
+    let (_, dev) = pointer.unwrap();
+    dev.set_nonblocking(true).unwrap();
+    input.zoom(-WHEEL_UNIT);
+    let ctrl = K::KEY_LEFTCTRL.0;
+    let turned = [(Rel::REL_WHEEL_HI_RES.0, -120), (Rel::REL_WHEEL.0, -1)];
+    assert_eq!(Desktop(dev).seen(), [&[(ctrl, 1)], &turned[..], &[(ctrl, 0)]].concat());
 }
 
 /// Sends as fast as the fastest mice do, and measures how long the way through the copy is.

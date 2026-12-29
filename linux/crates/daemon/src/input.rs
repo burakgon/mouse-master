@@ -3,21 +3,25 @@
 //! Two devices are created so libinput classifies them cleanly: a keyboard
 //! for key combinations and a pointer for buttons, motion and (high
 //! resolution) scrolling. Both work on any Wayland compositor and on X11.
-//! A touchpad for pinch zoom is added the first time it is needed.
+//! What belongs together has to come from one of them, because a desktop
+//! reads each by itself. A touchpad for pinch zoom is added the first time
+//! it is needed.
 
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use evdev::uinput::VirtualDevice;
-use evdev::{AttributeSet, BusType, EventType, InputEvent, InputId, KeyCode, RelativeAxisCode};
+use evdev::{
+    AttributeSet, BusType, EventType, InputEvent, InputId, KeyCode, RelativeAxisCode as Rel, SynchronizationCode,
+};
 use parking_lot::Mutex;
 use tracing::{debug, warn};
 
 use crate::touchpad::Touchpad;
 
 const KEYBOARD_NAME: &str = "Mouse Master virtual keyboard";
-const POINTER_NAME: &str = "Mouse Master virtual pointer";
+pub const POINTER_NAME: &str = "Mouse Master virtual pointer";
 const TOUCHPAD_NAME: &str = "Mouse Master virtual touchpad";
 
 /// High resolution wheel units per notch.
@@ -32,6 +36,8 @@ pub trait InputSink: Send + Sync {
     fn scroll(&self, vertical: i32, horizontal: i32);
     /// Resets partial scroll accumulation (at the end of a gesture).
     fn reset_scroll(&self) {}
+    /// Ctrl + wheel, the most widely supported way to zoom, in wheel units.
+    fn zoom(&self, amount: i32);
     /// Zooms like pinching on a touchpad, around the pointer: multiplies the
     /// zoom by `factor` (above 1 zooms in). The first call puts the fingers down.
     fn pinch(&self, factor: f64);
@@ -76,13 +82,6 @@ pub trait InputSink: Send + Sync {
         self.set_key(button, true);
         self.set_key(button, false);
     }
-
-    /// Ctrl + wheel, the most widely supported zoom gesture.
-    fn zoom(&self, amount: i32) {
-        self.set_key(KeyCode::KEY_LEFTCTRL, true);
-        self.scroll(amount, 0);
-        self.set_key(KeyCode::KEY_LEFTCTRL, false);
-    }
 }
 
 struct Pointer {
@@ -90,6 +89,35 @@ struct Pointer {
     /// Accumulated high resolution scroll, to emit legacy notches.
     v_acc: i32,
     h_acc: i32,
+}
+
+impl Pointer {
+    /// What a wheel says when it turns that far.
+    fn wheel(&mut self, vertical: i32, horizontal: i32) -> Vec<InputEvent> {
+        let mut events = Vec::with_capacity(4);
+        for (turned, acc, fine, notch) in [
+            (vertical, &mut self.v_acc, Rel::REL_WHEEL_HI_RES, Rel::REL_WHEEL),
+            (horizontal, &mut self.h_acc, Rel::REL_HWHEEL_HI_RES, Rel::REL_HWHEEL),
+        ] {
+            if turned == 0 {
+                continue;
+            }
+            events.push(rel_event(fine, turned));
+            *acc += turned;
+            let notches = *acc / WHEEL_UNIT;
+            if notches != 0 {
+                *acc -= notches * WHEEL_UNIT;
+                events.push(rel_event(notch, notches));
+            }
+        }
+        events
+    }
+
+    fn emit(&mut self, events: &[InputEvent]) {
+        if let Err(e) = self.dev.emit(events) {
+            warn!("uinput pointer write failed: {e}");
+        }
+    }
 }
 
 pub struct VirtualInput {
@@ -180,6 +208,11 @@ impl InputSink for LazyInput {
             v.reset_scroll();
         }
     }
+    fn zoom(&self, amount: i32) {
+        if let Some(v) = self.get() {
+            v.zoom(amount);
+        }
+    }
     fn pinch(&self, factor: f64) {
         if let Some(v) = self.get() {
             v.pinch(factor);
@@ -212,7 +245,7 @@ fn key_event(k: KeyCode, value: i32) -> InputEvent {
     InputEvent::new(EventType::KEY.0, k.0, value)
 }
 
-fn rel_event(axis: RelativeAxisCode, value: i32) -> InputEvent {
+fn rel_event(axis: Rel, value: i32) -> InputEvent {
     InputEvent::new(EventType::RELATIVE.0, axis.0, value)
 }
 
@@ -245,18 +278,15 @@ impl VirtualInput {
             KeyCode::BTN_FORWARD,
             KeyCode::BTN_BACK,
             KeyCode::BTN_TASK,
+            // For `zoom`.
+            KeyCode::KEY_LEFTCTRL,
         ] {
             buttons.insert(b);
         }
-        let mut axes = AttributeSet::<RelativeAxisCode>::new();
-        for a in [
-            RelativeAxisCode::REL_X,
-            RelativeAxisCode::REL_Y,
-            RelativeAxisCode::REL_WHEEL,
-            RelativeAxisCode::REL_HWHEEL,
-            RelativeAxisCode::REL_WHEEL_HI_RES,
-            RelativeAxisCode::REL_HWHEEL_HI_RES,
-        ] {
+        let mut axes = AttributeSet::<Rel>::new();
+        for a in
+            [Rel::REL_X, Rel::REL_Y, Rel::REL_WHEEL, Rel::REL_HWHEEL, Rel::REL_WHEEL_HI_RES, Rel::REL_HWHEEL_HI_RES]
+        {
             axes.insert(a);
         }
         let pointer = VirtualDevice::builder()?
@@ -301,9 +331,7 @@ impl VirtualInput {
     }
 
     fn emit_pointer(&self, events: &[InputEvent]) {
-        if let Err(e) = self.pointer.lock().dev.emit(events) {
-            warn!("uinput pointer write failed: {e}");
-        }
+        self.pointer.lock().emit(events);
     }
 
     fn is_button(k: KeyCode) -> bool {
@@ -333,28 +361,18 @@ impl InputSink for VirtualInput {
             return;
         }
         let mut p = self.pointer.lock();
-        let mut events = Vec::with_capacity(4);
-        if vertical != 0 {
-            events.push(rel_event(RelativeAxisCode::REL_WHEEL_HI_RES, vertical));
-            p.v_acc += vertical;
-            let notches = p.v_acc / WHEEL_UNIT;
-            if notches != 0 {
-                p.v_acc -= notches * WHEEL_UNIT;
-                events.push(rel_event(RelativeAxisCode::REL_WHEEL, notches));
-            }
-        }
-        if horizontal != 0 {
-            events.push(rel_event(RelativeAxisCode::REL_HWHEEL_HI_RES, horizontal));
-            p.h_acc += horizontal;
-            let notches = p.h_acc / WHEEL_UNIT;
-            if notches != 0 {
-                p.h_acc -= notches * WHEEL_UNIT;
-                events.push(rel_event(RelativeAxisCode::REL_HWHEEL, notches));
-            }
-        }
-        if let Err(e) = p.dev.emit(&events) {
-            warn!("uinput scroll failed: {e}");
-        }
+        let events = p.wheel(vertical, horizontal);
+        p.emit(&events);
+    }
+
+    /// Ctrl comes from the pointer too: from the keyboard, the desktop would mostly see the wheel before or after it.
+    fn zoom(&self, amount: i32) {
+        let next = InputEvent::new(EventType::SYNCHRONIZATION.0, SynchronizationCode::SYN_REPORT.0, 0);
+        let mut p = self.pointer.lock();
+        let mut events = vec![key_event(KeyCode::KEY_LEFTCTRL, 1), next];
+        events.extend(p.wheel(amount, 0));
+        events.extend([next, key_event(KeyCode::KEY_LEFTCTRL, 0)]);
+        p.emit(&events);
     }
 
     /// Resets partial scroll accumulation (at the end of a gesture).
@@ -411,6 +429,7 @@ pub struct RecordingInput {
 pub enum Recorded {
     Key(KeyCode, bool),
     Scroll(i32, i32),
+    Zoom(i32),
     Pinch(f64),
     PinchEnd,
 }
@@ -429,6 +448,9 @@ impl InputSink for RecordingInput {
     }
     fn scroll(&self, vertical: i32, horizontal: i32) {
         self.events.lock().push(Recorded::Scroll(vertical, horizontal));
+    }
+    fn zoom(&self, amount: i32) {
+        self.events.lock().push(Recorded::Zoom(amount));
     }
     fn pinch(&self, factor: f64) {
         self.events.lock().push(Recorded::Pinch(factor));
