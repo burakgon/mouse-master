@@ -484,7 +484,7 @@ final class Agent: Answering {
 
     /// Starts a fresh copy of the agent and quits this one.
     func relaunch() {
-        if getppid() == 1 {
+        if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == MMPaths.agentLabel {
             // Under launchd: an unsuccessful exit makes it start the agent again.
             terminate(code: 75)
             return

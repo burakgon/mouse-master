@@ -13,6 +13,8 @@ final class Updater {
     private var release: GitHubRelease?
     /// The new version: fetched, checked and next to this one.
     private var staged: (version: String, app: URL)?
+    /// What is going on already. It isn't begun a second time.
+    private var looking: Task<String?, Never>?
     private var fetching: Task<String?, Never>?
     /// The version that couldn't take over by itself. It isn't tried again and again.
     private var stubborn: String?
@@ -54,6 +56,7 @@ final class Updater {
         Task {
             var problem = await look()
             if problem == nil, fetchesByItself { problem = await fetch() }
+            waitForRest()
             // Offline right after login, say: try again sooner than the next round.
             guard problem != nil else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 30 * 60) {
@@ -69,7 +72,10 @@ final class Updater {
         if let problem = await look() { return (nil, problem) }
         guard status.available, let version = status.latestVersion else { return ("This is the newest", nil) }
         guard fetchesByItself, status.phase != .ready else { return ("There is Mouse Master \(version)", nil) }
-        Task { await fetch() }
+        Task {
+            _ = await fetch()
+            waitForRest()
+        }
         return ("Mouse Master \(version) is on its way", nil)
     }
 
@@ -77,12 +83,21 @@ final class Updater {
 
     /// Looks for a newer release. Answers with what went wrong, or nil.
     private func look() async -> String? {
+        if let looking { return await looking.value }
         guard isAvailable, let repository = Self.repository else { return "This copy of Mouse Master can’t update itself" }
         guard status.phase == .idle || status.phase == .ready else { return nil }
+        let work = Task { await self.look(at: repository) }
+        looking = work
+        defer { looking = nil }
+        return await work.value
+    }
+
+    private func look(at repository: String) async -> String? {
         change { $0.phase = .checking }
         do {
             let found = try await Self.latestRelease(of: repository, userAgent: userAgent)
-            let isNewer = found.map { AppVersion.isNewer($0.version, than: agent.version) } ?? false
+            // A release that has nothing for a Mac isn't one here.
+            let isNewer = found.map { AppVersion.isNewer($0.version, than: agent.version) && $0.archive != nil } ?? false
             release = found
             if staged?.version != found?.version { staged = nil }
             change {
@@ -124,7 +139,7 @@ final class Updater {
 
     // MARK: Fetching
 
-    /// Fetches the newest release and checks it, unless that is done already or just going on.
+    /// Fetches the newest release and checks it, unless that is done already.
     private func fetch() async -> String? {
         if let fetching { return await fetching.value }
         guard let release, status.available, staged?.version != release.version else { return nil }
@@ -135,9 +150,7 @@ final class Updater {
     }
 
     private func fetch(_ release: GitHubRelease) async -> String? {
-        guard let archive = release.archive, let team = Self.teamID else {
-            return failed("can’t get Mouse Master \(release.version)", UpdateError.message("Release \(release.version) has no app for the Mac. Get it from GitHub instead."))
-        }
+        guard let archive = release.archive, let team = Self.teamID else { return nil }
         change {
             $0.phase = .downloading
             $0.progress = 0
@@ -157,7 +170,6 @@ final class Updater {
                 $0.phase = .ready
                 $0.progress = 1
             }
-            waitForRest()
             return nil
         } catch {
             return failed("can’t get Mouse Master \(release.version)", error)
@@ -231,13 +243,11 @@ final class Updater {
         return await takeOver()
     }
 
-    func windowChanged() {
-        if status.phase == .ready { waitForRest() }
-    }
+    func windowChanged() { waitForRest() }
 
     /// The new version takes over by itself when nobody would notice.
     private func waitForRest() {
-        guard restTimer == nil else { return }
+        guard status.phase == .ready, restTimer == nil else { return }
         let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.takeOverIfAtRest() }
         }
@@ -274,7 +284,8 @@ final class Updater {
             restart()
             return nil
         } catch {
-            stubborn = staged.version
+            // The system clears away what has been waiting for days. Everything else would only happen again.
+            if FileManager.default.fileExists(atPath: staged.app.path) { stubborn = staged.version }
             self.staged = nil
             return failed("can’t put Mouse Master \(staged.version) in place", error)
         }
