@@ -292,7 +292,8 @@ void main() {
   vec3 back_ = R.z > 0. ? room(R, 1.) : desk(w.xy + R.xy * (w.z / max(.05, -R.z)), 2.);
   float s = max(0., dot(R, l)); back_ += WHITE * hueB * glow.x * (smoothstep(.9962, .9985, s) * 26. + pow(s, 60.) * .6);
   float near = 1. / (1. + dot(L.xy, L.xy) / 1100.), ds = distance(m, spark.xyz), inner = spark.w / (1. + ds * ds / 120.), rim = pow(1. - clamp(c, 0., 1.), 3.2);
-  if (mirror > .5) { o = vec4((back_ * f + WHITE * rim * .1) * .34 * exp(w.z * .05) * there, 0.); return; }
+  // On the desk it has no edge: that would be a hair of light, one pixel wide.
+  if (mirror > .5) { o = vec4((min(back_, 4.) * f + WHITE * rim * .1) * .34 * exp(w.z * .05) * smoothstep(.12, .5, abs(dot(normalize(cross(dFdx(m), dFdy(m))), V))) * there, 0.); return; }
   // And what is behind it, each colour on its own way.
   float far, x; vec3 T; vec3 in_ = m - normalize(n) * 1.1; T.g = through(in_, refract(-V, N, 1. / 1.5), 1.5, far).g; T.r = through(in_, refract(-V, N, 1. / 1.489), 1.489, x).r; T.b = through(in_, refract(-V, N, 1. / 1.512), 1.512, x).b;
   T *= exp(-far * vec3(.0062, .0058, .0056));
