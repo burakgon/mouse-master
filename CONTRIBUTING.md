@@ -25,11 +25,11 @@ The service knows what is set and does all the work. The window only shows it an
 
 ## Building
 
-**The window** needs Node 22 or newer. Without a service it talks to an example, with mice of different makers:
+**The window** needs Node 22.12 or newer. Without a service it talks to an example, with mice of different makers:
 
 ```sh
 cd ui && npm ci
-npm run dev            # http://localhost:5173, or with ?os=linux, ?mice=none, ?locked, ?ready
+npm run dev            # what it prints, or with ?os=linux, ?mice=none, ?locked, ?ready
 npm test               # clicks through all of it in Chrome, in about ten seconds
 ```
 
@@ -41,13 +41,14 @@ mac/scripts/install.sh               # builds it, and puts it into /Applications
 cd mac && swift test
 ```
 
-**On Linux** you need Rust and `libudev`. The window needs WebKitGTK as well:
+**On Linux** you need Rust and `libudev`, and WebKitGTK for the window. Or only Docker, for the last two:
 
 ```sh
 cd linux
-cargo test --workspace --exclude mouse-master
 cargo run -p mouse-masterd -- --demo -v     # the service with mice that aren't there
+packaging/test.sh                           # form, lints and tests of the service and the window
 packaging/build.sh                          # the one file, in a container
+packaging/starts.sh build/*.AppImage        # opens it on four systems that have never seen it
 ```
 
 **All tests at once**, as GitHub runs them, in about a minute:
