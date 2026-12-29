@@ -213,6 +213,32 @@ mod tests {
         speaks("AppProfile", &json!(config.profiles[0]), &[]);
         speaks("General", &json!(Config::default().general), &[]);
         speaks("Config", &json!(Config::default()), &[]);
+
+        let state = State {
+            agent_version: "2.0.0",
+            os: "linux",
+            desktop: Desktop::Kde,
+            devices: Vec::new(),
+            config: Config::default(),
+            permissions: Permissions { hear: true, press: true },
+            active_app: Some(AppInFront { id: "org.gimp.GIMP".into(), name: "GIMP".into() }),
+            follows_apps: Some(false),
+            conflicts: Vec::new(),
+            update: Some(Update::default()),
+            news: None,
+            actions: Vec::new(),
+        };
+        // The window adds the start itself.
+        speaks("AgentState", &json!(state), &["systemNaturalScrolling", "start"]);
+        speaks(
+            "Permissions",
+            &json!(state.permissions),
+            &["accessibility", "inputMonitoring", "inputMonitoringNeeded"],
+        );
+        speaks("Update", &json!(state.update), &[]);
+        let phases = TYPES.lines().find_map(|l| l.strip_prefix("  phase: ")).unwrap();
+        let ours = [Phase::Idle, Phase::Checking, Phase::Downloading, Phase::Ready, Phase::Installing];
+        assert_eq!(phases, format!("{};", ours.map(|p| json!(p).to_string().replace('"', "'")).join(" | ")));
     }
 
     #[test]

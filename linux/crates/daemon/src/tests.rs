@@ -4,6 +4,7 @@
 //! gestures, executor — against `hidpp::sim`, speaks to it like the window
 //! does, and records the input the service would have sent to uinput.
 
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -16,6 +17,7 @@ use tokio::sync::{Notify, broadcast, watch};
 
 use crate::actions::exec::Executor;
 use crate::config::ConfigStore;
+use crate::conflicts::{self, Conflict};
 use crate::contract::Reply;
 use crate::devices::snapshot::{DeviceSnapshot, Transport};
 use crate::devices::{DaemonEvent, DeviceMsg, Shared, node};
@@ -710,4 +712,16 @@ async fn settings_are_brought_in_whole() {
     let reply = h.ask(json!({ "cmd": "set-config", "name": "not settings" })).await;
     assert!(!reply.ok && reply.error.is_some());
     assert_eq!(h.shared.config.device(&id).settings.dpi, Some(2000));
+}
+
+#[tokio::test]
+async fn another_program_is_asked_to_quit() {
+    let h = Harness::new();
+    let mut solaar = std::process::Command::new("sleep").arg0("/usr/bin/solaar").arg("30").spawn().unwrap();
+    h.eventually(|| conflicts::running().into_iter().find(|c| c.id == "solaar")).await.expect("it is seen");
+    // Whoever runs these tests may have a real one, which goes on.
+    let ours = Conflict { id: "solaar", name: "Solaar", pid: solaar.id() as i32 };
+    *h.shared.conflicts.lock() = vec![ours];
+    h.say(json!({ "cmd": "quit-conflict", "name": "solaar" })).await;
+    assert_eq!(solaar.wait().unwrap().signal(), Some(libc::SIGTERM));
 }

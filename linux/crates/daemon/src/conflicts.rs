@@ -22,7 +22,7 @@ pub struct Conflict {
 const KNOWN: [(&str, &str); 2] = [("solaar", "Solaar"), ("logid", "logiops")];
 
 /// Those that run now.
-fn running() -> Vec<Conflict> {
+pub fn running() -> Vec<Conflict> {
     let mut found: Vec<Conflict> = Vec::new();
     let Ok(entries) = std::fs::read_dir("/proc") else { return found };
     for entry in entries.flatten() {
