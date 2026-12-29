@@ -128,7 +128,7 @@ final class EventTap: @unchecked Sendable {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         let asItIs = Unmanaged.passUnretained(event)
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            goOn()
+            if isOff { goOn() }
             return asItIs
         }
         // What a program has made up, Mouse Master included, isn't the hand.
@@ -181,6 +181,12 @@ final class EventTap: @unchecked Sendable {
             // The pointer goes with the hand again, at once.
             CGAssociateMouseAndMouseCursorPosition(1)
         }
+    }
+
+    /// One of the two isn't on that should be. It is told as well when `follow` has switched
+    /// off the way of the pointer, and then there is nothing to do.
+    private var isOff: Bool {
+        lock.withLock { [port, following ? moves : nil].contains { $0.map { !CGEvent.tapIsEnabled(tap: $0) } ?? false } }
     }
 
     /// macOS takes a tap out that was too slow once. It goes in again, and what was let go in
