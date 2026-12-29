@@ -88,6 +88,8 @@ fn agent() -> ureq::Agent {
         .user_agent(format!("MouseMaster/{VERSION}"))
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
+        // Long enough for a slow net. A computer that was asleep meanwhile would wait for the rest for ever.
+        .timeout_recv_body(Some(Duration::from_secs(30 * 60)))
         .build()
         .into()
 }
