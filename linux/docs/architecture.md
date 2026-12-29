@@ -1,151 +1,90 @@
-# Architecture
+# How it is built
 
-Mouse Master is two programs that talk over the session D-Bus:
+Two programs, and one language between them.
 
-- **`mouse-masterd`** (Rust) runs in the background as a systemd user service. It owns the
-  devices, applies settings, turns button presses and mouse motion into actions, and follows
-  the focused application.
-- **`mouse-master`** (C++ and QML, Qt 6) is the app. It only displays state and sends
-  commands; closing it changes nothing. `mouse-masterctl` is a command line client for the
-  same API.
+- **`mouse-masterd`** is the service. It has the mice, knows what is set, and does what the hand asks for. It runs for as long as somebody is logged in.
+- **`mouse-master`** is the window (`window/`), and there only while it is open. It shows what the service says and tells it what to change. Its pages are the ones of the Mac (`ui/`).
+
+`mouse-masterctl` says the same things as the window, from a terminal. The language is described in [`contract/`](../../contract/README.md); the tests of the service read it, so neither can change alone.
 
 ```
-                 ┌──────────────────────────── mouse-masterd ────────────────────────────┐
- hidraw (udev) ─▶│ node task ─▶ device actor ─▶ gestures / thumb wheel ─▶ executor ─────┼─▶ uinput
-  Bluetooth,     │   (per        (per device)     engines                  │            │
-  receivers      │    hidraw)        ▲  │                                  └─ KWin, ────┼─▶ desktop
-                 │                    │  ▼                                    Hyprland,  │
-                 │  window tracker ───┘ registry ◀──── D-Bus API ◀─────────── Sway      │
-                 └──────────────────────────────────────────┼──────────────────────────────┘
-                                                             ▼
-                                              mouse-master (app), mouse-masterctl
+              ┌───────────────────────── mouse-masterd ─────────────────────────┐
+ hidraw    ──▶│ node ─▶ actor ─┐                                                │
+ (Logitech)   │                ├─▶ hand ─▶ gestures ─▶ executor ────────────────┼─▶ uinput
+ evdev     ──▶│ mice ─▶ plain ─┘    ▲                     └─────────────────────┼─▶ the desktop
+ (all mice)   │                     │ which app is in front, what is set         │
+              └─────────────────────┼───────────────────────────────────────────┘
+                                    ▼ Say, Said
+                     mouse-master (window), mouse-masterctl
 ```
 
-## crates/hidpp
-
-An asynchronous implementation of Logitech's HID++ protocol on top of Linux hidraw.
-
-- `hidraw` enumerates Logitech nodes with udev and reads their report descriptors to learn
-  which HID++ report types they accept (Bluetooth devices only take long reports).
-- `channel::Channel` owns one hidraw node. A reader task matches replies to the single
-  request in flight — by device index, feature index, function and software id, including
-  HID++ 1.0 and 2.0 error replies — and forwards everything else (events, receiver
-  notifications) to whoever opened the channel. Requests use software id `0x0E`; replies to
-  other software (the kernel, Solaar, ...) are ignored.
-- `device::Device` pings a device and reads its feature table; `features::*` implement the
-  individual HID++ 2.0 features as small async functions.
-- `receiver` handles Unifying, Bolt, Lightspeed and Nano receivers through HID++ 1.0
-  registers and connection notifications.
-- `sim` simulates devices and receivers over a `SOCK_SEQPACKET` socket pair. Everything above
-  runs unmodified on it, which is what the end-to-end tests and the demo mode use.
-
-## crates/daemon
-
-### Devices
-
-`devices::node` watches udev on a dedicated thread and runs one task per hidraw node. For a
-receiver it enables connection notifications, asks for the list of paired devices and starts
-a device actor per slot; for a directly connected device it starts one actor.
-
-Each **device actor** (`devices::actor`) is a task that owns everything about one device:
-
-1. **Initialisation** reads identity, features, controls and current state, publishes a
-   snapshot to the registry, applies the stored settings and the bindings of the current
-   application profile. A device that is asleep is initialised when it wakes up.
-2. **Events**: diverted button presses, raw motion, thumb wheel rotation, battery and
-   ratchet changes, and the wireless status event that says the device lost its settings.
-3. **Commands** from D-Bus: settings, bindings, profiles, host switching, haptics.
-4. **Focus changes**: the matching profile is merged over the default bindings and only the
-   differences are written to the device. A change is deferred while a diverted control is
-   held, so its release is never lost.
-
-Only controls with a non-default binding are diverted; everything else keeps its native
-behaviour, even while the service runs. On exit the actor un-diverts everything it touched.
-If the service crashes, systemd restarts it and the new instance reads the device's state and
-corrects it.
-
-### Actions
-
-`actions::Action` is the model shared with the app (serialized with a `type` tag).
-`actions::exec::Executor` performs actions:
-
-- keys, mouse buttons and scrolling through two uinput devices (`input`), a keyboard and a
-  pointer with high resolution wheel axes, so libinput classifies them correctly;
-- smooth zoom through a third one, a touchpad created on first use (`touchpad`): two fingers
-  move apart or together, libinput reports a pinch and the compositor hands it to the window
-  under the pointer. A thread of its own paces the frames, since libinput discards touches
-  that jump too far between frames;
-- desktop actions through the desktop's own interface: KWin global shortcuts over D-Bus on
-  Plasma, dispatchers over the IPC socket on Hyprland, `swaymsg` on Sway, standard shortcuts
-  on GNOME;
-- commands and applications in the user's session environment (read from the systemd user
-  manager, or launched through Hyprland so window rules apply);
-- device operations (DPI, SmartShift, host switching) are handed back to the actor.
-
-`gestures` and `thumbwheel` are pure state machines with their own unit tests.
-
-### Focus tracking
-
-`window` produces the focused application:
-
-- **KDE Plasma**: a small KWin script is installed through KWin's scripting D-Bus API. It
-  calls back `WindowTracker1.Activated` on every activation.
-- **Hyprland**: `activewindow` events from the event socket.
-- **Sway**: `window` events over i3 IPC.
-
-The tracker re-detects the desktop when its backend goes away.
-
-## D-Bus API
-
-Bus name `io.github.burakgon.MouseMaster.Daemon`, object `/io/github/burakgon/MouseMaster/Daemon`,
-interface `io.github.burakgon.MouseMaster.Daemon1`. Structured values are JSON strings.
-
-| Method | Description |
+| Folder | What is in it |
 | --- | --- |
-| `ListDevices() → s` | Snapshots of all devices seen in this session. |
-| `GetDevice(s id) → s` | One snapshot. |
-| `Command(s id, s command) → s` | A device command, e.g. `{"command":"set-settings","settings":{"dpi":1600}}`. See `devices::Command`. |
-| `GetCatalog() → s` | Built-in actions and whether each is available on this desktop. |
-| `GetConfig() → s`, `SetConfig(s)` | Export and import the whole configuration (JSON or TOML). |
-| `GetGeneral() → s`, `SetGeneral(s patch)` | General settings. |
-| `ForgetDevice(s id)` | Removes a disconnected device and its settings. |
-| `SetMonitoring(b)` | Live press and motion signals; stops when the caller disconnects. |
-| `RunAction(s action)` | Performs an action that does not need a device. |
+| `crates/hidpp` | HID++, the language of Logitech's mice, over hidraw. `sim` plays mice and receivers that aren't there. |
+| `crates/daemon` | The service. |
+| `crates/ctl` | `mouse-masterctl` |
+| `crates/update` | Finds a newer version, fetches it, checks who signed it, and puts it in place. |
+| `window/` | The window, and `start`, the first program in the file: it settles in, and takes everything away again. |
+| `data/`, `packaging/` | What gets installed, and how the one file is made. |
 
-| Signal | Description |
+## The mice
+
+**Those of Logitech** (`devices/node`, `devices/actor`) are asked what they can do, and set accordingly. They hand over the buttons that have something to do, and only those; everything else goes on as it came. When the service ends it gives them back.
+
+**All others** (`devices/mice`, `devices/plain`, `devices/ear`) are heard through their event nodes. While nothing is set for one, only its buttons are listened to, and it isn't touched. As soon as something is, the service takes the mouse over and passes on what it says through a copy with the same name, ids and abilities, so that the desktop keeps its own settings for it. That costs about 0.03 ms. Mouse Master also hears Logitech's mice this way for what they can't hand over, such as holding the right button.
+
+Nothing may ever get stuck, so all of this is let go when a mouse is pulled out, the computer goes to sleep, somebody else has the seat, or the service ends. If it is killed, the kernel does the same: it closes the node and the copy, and lets go of every button.
+
+**What the hand does** (`devices/hand`) is the same for both: which button is held, which gesture is being drawn (`gestures`), and which setup counts for the app in front.
+
+## What it does
+
+`actions/exec` does what an action says:
+
+- Keys, clicks and scrolling come from virtual devices (`input`). Smooth zoom comes from a virtual touchpad on which two fingers move (`touchpad`).
+- Overview, desktops and windows are asked for in the words of each desktop: KWin, Hyprland (`hyprland`, also with a configuration in Lua) and Sway. Everywhere else it presses the usual shortcuts. `actions/catalog` knows what works where.
+- Programs are started by the user's systemd, and not by the service. Otherwise they would end with it, and could do no more than it may.
+
+## Which app is in front
+
+KDE says it through a small script in KWin, Hyprland and Sway through their sockets (`window`), and X11 through a property that every window manager keeps (`x11`). GNOME on Wayland says it to nobody, so there is one setup for everything there, and `followsApps` is `false`.
+
+## On the session bus
+
+Name `io.github.burakgon.MouseMaster.Daemon`, object `/io/github/burakgon/MouseMaster/Daemon`, interface `io.github.burakgon.MouseMaster.Daemon2`:
+
+| | |
 | --- | --- |
-| `DevicesChanged()` | A device appeared or was forgotten. |
-| `DeviceChanged(s id, s snapshot)` | A device's state changed. |
-| `ButtonEvent(s id, s control, b pressed)` | A control was pressed or released. |
-| `GestureEvent(s id, s control, s gesture)` | A gesture was recognised (`up`, `down`, `left`, `right`, `click`). |
-| `MotionEvent(s id, i dx, i dy)` | Raw motion while a gesture button is held (monitoring only). |
-| `FocusChanged(s app)` | The focused application changed. |
+| `Say(s request) → s reply` | A `Request` and its `Reply`, as JSON. |
+| `Said(s message)` | A `Message`. Told once somebody has said `hello`, until they leave the bus. |
+| `Version` | |
 
-Properties: `Version`, `Desktop`, `InputAvailable`, `ActiveApp`.
+```sh
+busctl --user call io.github.burakgon.MouseMaster.Daemon /io/github/burakgon/MouseMaster/Daemon \
+  io.github.burakgon.MouseMaster.Daemon2 Say s '{"cmd":"state"}'
+```
 
-## The app
+## What it keeps
 
-`app/src` contains the C++ glue: `DaemonClient` mirrors the service state for QML,
-`SystemIntegration` manages the user service and device permissions, `AppDirectory` reads
-desktop entries for the profile picker, and two image providers serve tinted Lucide icons and
-theme icons. Everything else is QML in `app/qml`:
+Everything that is set is in [`config.toml`](configuration.md). `~/.local/state/mouse-master/state.json` has what is only remembered: the mice that have been here, and which version ran last.
 
-- `components/` — the design system (cards, buttons, toggles, sliders, segmented controls,
-  chips, dialogs, the shortcut recorder);
-- `stage/` — the device artwork with hotspots and callouts;
-- `editors/` — the action picker, gesture editor and thumb wheel editor;
-- `pages/` — one file per page.
+**Updates** (`updates`): a few times a day it looks for a newer version. That one is fetched, checked and put in the place of the file. It takes over once no window is open and no button is held. One that doesn't start is not tried again, and the version before goes on.
 
-Device artwork lives in `app/assets/devices` as SVG; `Layouts.js` places each control on it.
-Adding a new device family means drawing it and listing its control positions there.
+**The symbol in the tray** (`tray`) is drawn by the desktop (StatusNotifierItem). Where nobody draws such symbols, nothing happens.
 
-## Testing
+## Trying and testing
 
-`cargo test --workspace` runs the protocol unit tests, the gesture and thumb wheel engines and
-the end-to-end suite in `crates/daemon/src/tests.rs`, which drives real device actors with
-simulated devices and checks both the resulting device state and the input that would have
-been sent to uinput.
+```sh
+mouse-masterd --demo                          # three mice that aren't there; --showcase moves them, too
+cargo test --workspace                        # a few seconds
+cargo test -p mouse-masterd -- --ignored      # with the kernel: real event nodes and real virtual mice
+packaging/build.sh test                       # as GitHub does it, in a container
+```
 
-For the app, `MM_SCREENSHOT=out.png` renders the window to a file and quits (`MM_PAGE`,
-`MM_CONTROL`, `MM_DEVICE` and `MM_THEME` choose what is shown). With `mouse-masterd --demo`
-this produces the screenshots in the README.
+`src/tests.rs` drives the service with simulated mice and looks at what the desktop would get. `tests/whole.rs` starts the program itself on a bus of its own and needs `dbus-daemon`.
+
+The tests with the kernel make mice through `/dev/uinput`, so they need to open that and `/dev/input/event*`. The easiest way is to run them as root:
+
+```sh
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="sudo -E" cargo test -p mouse-masterd -- --ignored
+```

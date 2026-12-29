@@ -1,56 +1,67 @@
-# Configuration reference
+# What can be set
 
-Mouse Master keeps its settings in `~/.config/mouse-master/config.toml`. The app and
-`mouse-masterctl` edit it for you; when editing by hand, stop the service first
-(`systemctl --user stop mouse-master`) so your changes are not overwritten.
+Everything is in `~/.config/mouse-master/config.toml`. The window and `mouse-masterctl` write it for you. To write in it yourself, stop the service first, or your changes are overwritten:
 
-Hardware settings are optional: a setting that is not present is never touched, so the
-device keeps whatever it had.
+```sh
+systemctl --user stop mouse-master
+```
 
-## General
+What isn't in it is left as the mouse has it. A file of version 0.1.0 is still understood, and written anew with the names below.
+
+## For everything
+
+These are the values it starts with:
 
 ```toml
 [general]
-notifications = true        # low battery notifications
-low_battery_percent = 15    # warn below this level
-osd = true                  # on screen display when DPI or wheel mode change from the mouse
-app_profiles = true         # switch bindings with the focused application
+showMenuBarIcon = true      # the symbol in the tray
+osd = true                  # what changes is shown on the screen for a moment
+notifications = true        # says when a battery is low …
+lowBatteryPercent = 15      # … which is from here on
+appProfiles = true          # setups for single apps count
+paused = false              # every mouse is as it came for now
+checkForUpdates = true      # looks for newer versions, and puts them in place
+sounds = true               # the window makes sounds
 ```
 
-## Devices
+## For a mouse
 
-Each device has a section keyed by its id (`<product id>-<unit id>`, shown by
-`mouse-masterctl list`). The id is the same whether the device is connected over Bluetooth
-or a receiver.
+Each has a part of its own, by its id. `mouse-masterctl list` says which one that is. A mouse of Logitech has the same id with a cable, a receiver and Bluetooth, and the others have one that begins with `plain-`.
 
 ```toml
 [devices."b034-5C8F7AF8"]
-name = "MX Master 3S"       # informational
+title = "On my desk"        # what you call it
 ```
 
-### Settings
+### Pointer, wheel and the rest
 
-| Key | Type | Meaning |
+```toml
+[devices."b034-5C8F7AF8".settings]
+dpi = 1600
+smartShift = true
+smoothScroll = true
+```
+
+| | | |
 | --- | --- | --- |
-| `dpi` | integer | Pointer resolution. Snapped to what the sensor supports. |
-| `dpi_presets` | list of integers | Values cycled through by `dpi-cycle`, `dpi-up` and `dpi-down` (2–8 values). |
-| `wheel_mode` | `"ratchet"` or `"free-spin"` | Mode the wheel is put in when the device connects. |
-| `smartshift` | boolean | Automatic switch to free spin when scrolling fast. |
-| `smartshift_threshold` | 1–50 | Speed at which SmartShift switches; lower switches more easily. |
-| `smartshift_torque` | 1–100 | Ratchet force, on devices with tunable torque (MX Master 4). |
-| `hires_scroll` | boolean | High resolution ("smooth") wheel reports. |
-| `invert_scroll` | boolean | Natural scrolling, done by the device. |
-| `thumbwheel_invert` | boolean | Swap the thumb wheel's direction. |
-| `haptics`, `haptics_level` | boolean, 0–100 | Haptic feedback and its intensity. |
-| `report_rate_us` | integer | Report interval in microseconds (gaming mice), e.g. `1000` for 1 kHz. |
-| `host_mode` | boolean | Gaming mice: use Mouse Master's settings instead of onboard profiles. |
+| `pointerSpeed` | 0.1 to 3 | Where the mouse itself has only one speed. 1 is as it came. |
+| `scrollSpeed` | 0.1 to 10 | The same for the wheel. |
+| `invertScroll` | `true`, `false` | The wheel turns the other way round. |
+| `dpi` | a number | How fine the sensor is. It is set to the nearest that the mouse knows. |
+| `dpiPresets` | up to 8 numbers | What `dpi-cycle`, `dpi-up` and `dpi-down` go through. |
+| `reportRate` | times a second | How often the mouse says where it is. |
+| `hostMode` | `true`, `false` | What is set here counts, and not the memory of the mouse. |
+| `wheelMode` | `"ratchet"`, `"free-spin"` | How the wheel turns when the mouse connects. |
+| `smartShift` | `true`, `false` | The wheel lets go by itself when you turn it fast. |
+| `smartShiftThreshold` | 1 to 50 | At which push: 1 is a light one, 50 is hardly ever. |
+| `smartShiftTorque` | 1 to 100 | How firm its notches are. |
+| `smoothScroll` | `true`, `false` | Finer than whole notches. |
+| `thumbwheelInvert` | `true`, `false` | The thumb wheel turns the other way round. |
+| `haptics`, `hapticsLevel` | `true`, `false`; 0 to 100 | Whether it taps the hand, and how hard. |
 
-### Bindings
+The first three work with every mouse, and with one of Logitech where it can. The others are only for mice that have them. `mouse-masterctl info` says what yours can do.
 
-`bindings.buttons` maps a control to an action. Control keys are `middle`, `back`,
-`forward`, `gesture`, `mode-shift`, `scroll-left`, `scroll-right`, `dpi`, `haptic-panel`,
-or `cid-XXXX` (hexadecimal control id) for anything else. A control without an entry
-keeps its native function.
+### Buttons
 
 ```toml
 [devices."b034-5C8F7AF8".bindings.buttons]
@@ -59,164 +70,79 @@ forward = { type = "keys", keys = ["KEY_LEFTCTRL", "KEY_V"] }
 middle = { type = "gestures", mode = "pan" }
 ```
 
-The thumb wheel has its own entries:
+Every mouse has `right`, `middle`, `back` and `forward`, as far as it has these buttons, and more of them are `button-6`, `button-7` and so on. Logitech's also have `gesture`, `mode-shift`, `scroll-left`, `scroll-right`, `dpi`, `haptic-panel`, and `cid-` with a number for anything else. A button that isn't there does what it always did.
+
+### Thumb wheel
 
 ```toml
 [devices."b034-5C8F7AF8".bindings]
-# Native horizontal scrolling when absent. Other choices:
-thumbwheel = { type = "scroll", speed = 1.5 }
-# thumbwheel = { type = "zoom", speed = 1.0 }   # smooth zoom, like a touchpad pinch
-# thumbwheel = { type = "actions", left = { type = "builtin", id = "volume-down" }, right = { type = "builtin", id = "volume-up" }, step_degrees = 12 }
-thumbwheel_tap = { type = "builtin", id = "play-pause" }   # touch sensitive wheels
+thumbwheel = { type = "zoom", speed = 1.0 }
+thumbwheelTap = { type = "builtin", id = "play-pause" }
 ```
 
-### Application profiles
+It can also be `{ type = "scroll", speed = 1.5 }`, or do something for each step: `{ type = "actions", left = …, right = …, stepDegrees = 20 }`. Without anything it scrolls to the side.
 
-Profiles override bindings (and optionally the DPI) while one of their applications is
-focused. Applications are matched case-insensitively against the window's app id, class or
-desktop file id; `firefox` also matches `org.mozilla.firefox`.
+### While an app is in front
+
+What is set here counts instead, and everything else stays as it is.
 
 ```toml
 [[devices."b034-5C8F7AF8".profiles]]
-id = "p1"
+id = "gimp"
 name = "GIMP"
-apps = ["gimp", "org.gimp.GIMP"]
+apps = ["org.gimp.GIMP"]    # its desktop file, app id or window class
 enabled = true
 dpi = 800
 bindings.buttons.forward = { type = "keys", keys = ["KEY_LEFTCTRL", "KEY_Z"] }
-bindings.thumbwheel = { type = "actions", left = { type = "keys", keys = ["KEY_LEFTBRACE"] }, right = { type = "keys", keys = ["KEY_RIGHTBRACE"] }, step_degrees = 10 }
 ```
 
-## Actions
+## What a button can do
 
-| `type` | Fields | Behaviour |
+| `type` | With | |
 | --- | --- | --- |
-| `default` | | The control's native function (the control is not diverted). |
-| `none` | | Does nothing. |
-| `builtin` | `id` | A built-in action, see below. |
-| `keys` | `keys` | A key combination, held while the button is held. Names are Linux key codes such as `KEY_LEFTCTRL`, `KEY_F5` or `KEY_VOLUMEUP` (`KEY_` may be omitted). |
-| `mouse` | `button` | `left`, `right`, `middle`, `back` or `forward`, held while the button is held. |
-| `command` | `command` | A shell command, started in your session. |
-| `open` | `target` | A URL, a file or folder (`~` is expanded), or an application's desktop file id. |
-| `set-dpi` | `dpi` | Sets the pointer resolution and remembers it. |
-| `shift-dpi` | `dpi` | Uses another resolution while the button is held (precision mode). |
-| `switch-host` | `host` | Switches the device to another Easy-Switch channel (0 based). |
-| `gestures` | see below | Hold the button and move the mouse. |
-| `macro` | `steps` | A list of steps: `{ step = "keys", keys = [...] }`, `{ step = "builtin", id = "..." }`, `{ step = "click", button = "left" }`, `{ step = "delay", ms = 100 }`, `{ step = "command", command = "..." }`. |
-
-### Gestures
+| `default` | | What it always did. |
+| `none` | | Nothing. |
+| `builtin` | `id` | One of those that `mouse-masterctl actions` lists for your desktop. |
+| `keys` | `keys` | Presses them, for as long as the button is held. `KEY_LEFTCTRL`, `KEY_F5`, `KEY_VOLUMEUP`: the names are those of Linux. |
+| `mouse` | `button` | `left`, `right`, `middle`, `back` or `forward`. |
+| `open` | `target` | A link, a file, a folder, or an app by its desktop file. |
+| `command` | `command` | Runs it in a shell. |
+| `set-dpi` | `dpi` | From now on. |
+| `shift-dpi` | `dpi` | For as long as the button is held. |
+| `switch-host` | `host` | To another computer of the mouse, counted from 0. |
+| `gestures` | see below | Hold it, and move the mouse. |
+| `macro` | `steps` | One thing after the other. |
 
 ```toml
-[devices."b034-5C8F7AF8".bindings.buttons.gesture]
-type = "gestures"
-mode = "directional"        # or "pan": move the mouse to scroll in any direction,
-                            # or "zoom": move it up to zoom in and down to zoom out
-up = { type = "builtin", id = "overview" }
-down = { type = "builtin", id = "show-desktop" }
-left = { type = "builtin", id = "workspace-left" }
-right = { type = "builtin", id = "workspace-right" }
-click = { type = "builtin", id = "overview" }   # press and release without moving
-threshold_mm = 7.0          # distance before a direction is recognised
-trigger = "move"            # or "release"
-repeat_vertical = false     # keep firing up/down while moving (volume, zoom)
-repeat_horizontal = false
-pan_speed = 1.0             # pan mode
-pan_invert = false          # pan mode: drag the content instead of the view
-zoom_speed = 1.0            # zoom mode
+[devices."plain-1bcf-0053".bindings.buttons.middle]
+type = "macro"
+steps = [
+  { step = "keys", keys = ["KEY_LEFTCTRL", "KEY_C"] },
+  { step = "delay", ms = 100 },
+  { step = "open", target = "https://bgnresearch.com" },
+]
 ```
 
-Gestures work on every control with raw motion reporting — on MX mice that is the gesture
-button, the middle, back and forward buttons and the mode shift button.
+A step can also be a `builtin`, a `click` with its `button`, a `command`, or a `switch-host`.
 
-## Built-in actions
+### Hold and move
 
-Desktop actions are performed the way each desktop expects; a few are not available
-everywhere (`mouse-masterctl actions` lists what works on yours).
+These are the values it starts with:
 
-| id | Action | Category |
-| --- | --- | --- |
-| `left-click` | Left click | Mouse |
-| `right-click` | Right click | Mouse |
-| `middle-click` | Middle click | Mouse |
-| `double-click` | Double click | Mouse |
-| `scroll-up` | Scroll up | Mouse |
-| `scroll-down` | Scroll down | Mouse |
-| `scroll-left` | Scroll left | Mouse |
-| `scroll-right` | Scroll right | Mouse |
-| `back` | Back | Navigation |
-| `forward` | Forward | Navigation |
-| `page-up` | Page up | Navigation |
-| `page-down` | Page down | Navigation |
-| `home` | Home | Navigation |
-| `end` | End | Navigation |
-| `enter` | Enter | Navigation |
-| `escape` | Escape | Navigation |
-| `app-switcher` | Switch applications | Navigation |
-| `copy` | Copy | Editing |
-| `cut` | Cut | Editing |
-| `paste` | Paste | Editing |
-| `undo` | Undo | Editing |
-| `redo` | Redo | Editing |
-| `select-all` | Select all | Editing |
-| `find` | Find | Editing |
-| `save` | Save | Editing |
-| `delete` | Delete | Editing |
-| `new-tab` | New tab | Browser |
-| `close-tab` | Close tab | Browser |
-| `reopen-tab` | Reopen closed tab | Browser |
-| `next-tab` | Next tab | Browser |
-| `previous-tab` | Previous tab | Browser |
-| `refresh` | Refresh | Browser |
-| `fullscreen` | Full screen | Browser |
-| `zoom-in` | Zoom in | Zoom |
-| `zoom-out` | Zoom out | Zoom |
-| `zoom-reset` | Reset zoom | Zoom |
-| `play-pause` | Play / pause | Media |
-| `next-track` | Next track | Media |
-| `previous-track` | Previous track | Media |
-| `stop-media` | Stop | Media |
-| `volume-up` | Volume up | Media |
-| `volume-down` | Volume down | Media |
-| `mute` | Mute | Media |
-| `mic-mute` | Mute microphone | Media |
-| `overview` | Overview | Desktop |
-| `show-desktop` | Show desktop | Desktop |
-| `present-windows` | Present windows | Desktop |
-| `present-all-windows` | Present all windows | Desktop |
-| `desktop-grid` | Desktop grid | Desktop |
-| `workspace-left` | Previous desktop | Desktop |
-| `workspace-right` | Next desktop | Desktop |
-| `workspace-up` | Desktop above | Desktop |
-| `workspace-down` | Desktop below | Desktop |
-| `app-launcher` | Application launcher | Desktop |
-| `search` | Search | Desktop |
-| `emoji-picker` | Emoji picker | Desktop |
-| `clipboard-history` | Clipboard history | Desktop |
-| `screenshot` | Screenshot | Desktop |
-| `screenshot-region` | Screenshot of a region | Desktop |
-| `close-window` | Close window | Window |
-| `maximize-window` | Maximize window | Window |
-| `minimize-window` | Minimize window | Window |
-| `fullscreen-window` | Full screen window | Window |
-| `tile-left` | Tile window left | Window |
-| `tile-right` | Tile window right | Window |
-| `toggle-floating` | Toggle floating | Window |
-| `window-next-desktop` | Move window to next desktop | Window |
-| `window-previous-desktop` | Move window to previous desktop | Window |
-| `brightness-up` | Brightness up | System |
-| `brightness-down` | Brightness down | System |
-| `lock-screen` | Lock screen | System |
-| `screen-off` | Turn off screen | System |
-| `night-light` | Toggle night light | System |
-| `do-not-disturb` | Toggle do not disturb | System |
-| `calculator` | Calculator | Apps |
-| `file-manager` | File manager | Apps |
-| `mouse-master` | Mouse Master | Apps |
-| `dpi-cycle` | Cycle pointer speed | Device |
-| `dpi-up` | Pointer speed up | Device |
-| `dpi-down` | Pointer speed down | Device |
-| `wheel-mode-toggle` | Toggle ratchet / free spin | Device |
-| `smartshift-toggle` | Toggle SmartShift | Device |
-| `invert-scroll-toggle` | Toggle scroll direction | Device |
-| `show-battery` | Show battery level | Device |
-| `next-host` | Switch to next computer | Device |
+```toml
+[devices."plain-1bcf-0053".bindings.buttons.right]
+type = "gestures"
+mode = "directional"        # or "pan": the page moves along; or "zoom": up is larger, down is smaller
+up = { type = "builtin", id = "mission-control" }
+down = { type = "builtin", id = "show-desktop" }
+left = { type = "builtin", id = "space-left" }
+right = { type = "builtin", id = "space-right" }
+click = { type = "builtin", id = "mission-control" }    # pressed, and not moved
+thresholdMM = 7.0           # how far that is
+trigger = "move"            # as soon as it is far enough; "release": only when it is let go
+repeatVertical = false      # goes on for as long as the hand does, for the volume, say
+repeatHorizontal = false
+panSpeed = 1.0
+panInvert = false           # the page sticks to the hand
+zoomSpeed = 1.0
+```

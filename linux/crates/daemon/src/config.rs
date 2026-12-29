@@ -433,6 +433,33 @@ mod tests {
         assert_eq!(Config::parse(&text).unwrap(), cfg);
     }
 
+    /// What the documentation shows is understood, down to the last word.
+    #[test]
+    fn examples_of_the_documentation() {
+        fn compare(shown: &Value, read: &Value, at: &str) {
+            match shown {
+                Value::Object(map) => map.iter().for_each(|(k, v)| compare(v, &read[k], &format!("{at}.{k}"))),
+                Value::Array(list) => {
+                    list.iter().zip(0..).for_each(|(v, i)| compare(v, &read[i], &format!("{at}.{i}")))
+                }
+                _ => assert_eq!(shown, read, "{at}"),
+            }
+            if shown["type"] == "builtin" {
+                let id = shown["id"].as_str().unwrap();
+                assert!(crate::actions::catalog::find(id).is_some(), "{at}: there is no {id}");
+            }
+        }
+        let text = include_str!("../../../docs/configuration.md");
+        let examples: String = text.split("```").filter_map(|part| part.strip_prefix("toml\n")).collect();
+        let shown: Value = toml::from_str(&examples).unwrap();
+        let read = Config::parse(&examples).unwrap();
+        compare(&shown, &json!(read), "");
+        // It says that these are the values it starts with.
+        assert_eq!(read.general, General::default());
+        let gestures = &read.devices["plain-1bcf-0053"].bindings.buttons["right"];
+        assert_eq!(*gestures, Action::Gestures(GestureSet::default()));
+    }
+
     #[test]
     fn empty_file_is_default() {
         assert_eq!(Config::parse("").unwrap(), Config::default());
