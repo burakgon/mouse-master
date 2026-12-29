@@ -63,7 +63,7 @@ Some mice can do more, and there Mouse Master speaks their own language. So far 
   <img src="docs/pictures/app.webp" width="100%" alt="The setup for Blender. The light is orange, and the three buttons that do something else there are marked." />
 </p>
 
-**Buttons of its own for each app.** They change the moment the app comes to the front. *Set it up for me* fills in what suits it, and the rest stays as everywhere.
+**Buttons of its own for each app.** They change the moment the app comes to the front. *Set it up for me* fills in what suits it, and the rest stays as everywhere. (Only GNOME on Wayland tells nobody which app is in front, so there your mouse does the same in all of them.)
 
 ## Every turn of the wheel
 
