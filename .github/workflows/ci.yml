@@ -115,6 +115,11 @@ jobs:
           key: linux-tests-${{ hashFiles('linux/packaging/Dockerfile', 'linux/**/Cargo.lock') }}
           restore-keys: linux-tests-
       - run: linux/packaging/build.sh test
+      # Mice made through /dev/uinput, heard and passed on by a real kernel. A container has neither, so what was just built in
+      # it runs beside it.
+      - run: |
+          tests=$(linux/packaging/build.sh run cargo test --locked --workspace --no-run 2>&1 | sed -n 's/.*(\(.*\/mouse_masterd-.*\)).*/\1/p')
+          sudo "linux/build/cache/src/linux/$tests" --ignored
       # Also if a test has failed: the next run is quick all the same.
       - uses: actions/cache/save@v6
         if: always() && steps.kept.outputs.cache-hit != 'true'
