@@ -4,6 +4,7 @@
 # leave nothing behind when it is told to go. Needs docker.
 #
 #   packaging/starts.sh FILE [NEWER]
+#   packaging/starts.sh systems          only makes the systems, which takes longest and can be done before
 #
 # NEWER: a later version with its signature beside it (NEWER.sig), both as packaging/updates.sh makes them. FILE has to
 # find it and to become it: by itself on Ubuntu, where no window is open, and on the others because somebody asks for it
@@ -165,11 +166,7 @@ esac
 
 # Outside of it -------------------------------------------------------------------------------------------------------------------
 
-[[ -e ${1:-} ]] || { sed -n '2,/^set/s/^# \{0,1\}//p' "$0"; exit 1; }
-file=$(realpath "$1")
-newer=()
-[[ -z ${2:-} ]] || newer=(-v "$(realpath "$2"):/newer:ro" -v "$(realpath "$2").sig:/newer.sig:ro")
-script=$(realpath "$0")
+[[ ${1:-} == systems || -e ${1:-} ]] || { sed -n '2,/^set/s/^# \{0,1\}//p' "$0"; exit 1; }
 systems=${SYSTEMS:-ubuntu:22.04 ubuntu:26.04 fedora archlinux}
 share=${CPUS:+$(LC_ALL=C awk "BEGIN { print $CPUS / $(wc -w <<<"$systems") }")}
 
@@ -184,11 +181,26 @@ system() {
   esac
 }
 
-try() {
-  local name=mouse-master-starts-${1//[:.]/-} image
-  image=mouse-master-starts:${1//:/-}
+# Nothing is made twice, also if two ask for it at the same time.
+make() {
   { echo "FROM $1"; system "$1"; echo 'RUN useradd -m -s /bin/bash -u 1234 ada && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/ada'; } |
-    docker build -q -t "$image" - >/dev/null
+    docker build -q -t "mouse-master-starts:${1//:/-}" - >/dev/null
+}
+
+if [[ $1 == systems ]]; then
+  for system in $systems; do make "$system" & done
+  wait
+  exit
+fi
+
+file=$(realpath "$1")
+newer=()
+[[ -z ${2:-} ]] || newer=(-v "$(realpath "$2"):/newer:ro" -v "$(realpath "$2").sig:/newer.sig:ro")
+script=$(realpath "$0")
+
+try() {
+  local name=mouse-master-starts-${1//[:.]/-} image=mouse-master-starts:${1//:/-}
+  make "$1"
   docker rm -f "$name" >/dev/null 2>&1 || true
   # A computer of its own as far as it can tell, that may mount the file, and nothing else.
   docker run -d --name "$name" ${share:+--cpus "$share"} --cgroupns private --security-opt writable-cgroups=true \
