@@ -42,6 +42,18 @@ final class UpdateTests: XCTestCase {
         XCTAssertFalse(r.draft)
     }
 
+    /// GitHub leads there when it doesn't want to be asked any more.
+    func testKnowsAReleaseByItsPage() throws {
+        let page = "https://github.com/burakgon/mouse-master/releases/tag/v2.1.0"
+        let r = try XCTUnwrap(GitHubRelease(at: XCTUnwrap(URL(string: page))))
+        XCTAssertEqual(r.version, "2.1.0")
+        XCTAssertEqual(r.page.absoluteString, page)
+        XCTAssertEqual(r.archive?.url.absoluteString,
+                       "https://github.com/burakgon/mouse-master/releases/download/v2.1.0/Mouse-Master.zip")
+        // Nothing is published yet.
+        XCTAssertNil(GitHubRelease(at: try XCTUnwrap(URL(string: "https://github.com/burakgon/mouse-master/releases"))))
+    }
+
     func testPicksTheZipForTheVersion() throws {
         let r = try release("""
         {"tag_name": "1.3.0", "html_url": "https://example.com/r",

@@ -117,6 +117,18 @@ public struct GitHubRelease: Decodable, Equatable, Sendable {
         assets = c.value(.assets, [])
     }
 
+    /// What there is to know from the address of its page alone, `…/releases/tag/v1.2.0`. The app
+    /// for the Mac is always called the same.
+    public init?(at page: URL) {
+        let tags = page.deletingLastPathComponent()
+        guard tags.lastPathComponent == "tag" else { return nil }
+        tag = page.lastPathComponent
+        self.page = page
+        (draft, prerelease) = (false, false)
+        let files = tags.deletingLastPathComponent().appendingPathComponent("download/\(tag)")
+        assets = [Asset(name: "Mouse-Master.zip", url: files.appendingPathComponent("Mouse-Master.zip"), size: 0)]
+    }
+
     /// "1.2.0" for the tag "v1.2.0".
     public var version: String {
         tag.first == "v" || tag.first == "V" ? String(tag.dropFirst()) : tag

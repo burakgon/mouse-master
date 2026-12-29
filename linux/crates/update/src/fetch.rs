@@ -4,10 +4,14 @@ use std::{env, io::Read, time::Duration};
 
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
+use ureq::ResponseExt;
 
 use crate::{FILE, Trouble, VERSION};
 
 const NEWEST: &str = "https://api.github.com/repos/burakgon/mouse-master/releases/latest";
+/// Leads to the page of the newest release. All who share one address, a whole office or street, may ask the one above 60
+/// times an hour together. Then this one still answers.
+const PAGE: &str = "https://github.com/burakgon/mouse-master/releases/latest";
 /// Names something else that answers like GitHub does, for tests. What it offers still has to be signed by us.
 const FEED: &str = "MOUSE_MASTER_FEED";
 /// Whoever has the other half of it makes the releases.
@@ -44,6 +48,19 @@ impl Release {
     /// It has a file for this computer, and a signature.
     pub fn can_be_fetched(&self) -> bool {
         self.file.is_some() && self.signature.is_some()
+    }
+
+    /// What there is to know from the address of its page alone. What a release brings is always called the same.
+    fn at(page: &str) -> Option<Release> {
+        let (site, tag) = page.split_once("/tag/")?;
+        let named = |name: &str| Asset { name: name.into(), url: format!("{site}/download/{tag}/{name}"), size: 0 };
+        Some(Release {
+            version: tag.trim_start_matches('v').to_string(),
+            notes: None,
+            page: page.to_string(),
+            file: Some(named(FILE)),
+            signature: Some(named(&format!("{FILE}.sig"))),
+        })
     }
 
     /// Nothing for a draft, or for what isn't meant for everybody yet.
@@ -96,16 +113,25 @@ fn agent() -> ureq::Agent {
 
 /// The newest release, or nothing if there is none yet. Takes as long as GitHub does.
 pub fn newest() -> Result<Option<Release>, Trouble> {
-    let feed = env::var(FEED).unwrap_or_else(|_| NEWEST.into());
+    match env::var(FEED) {
+        Ok(feed) => ask(&feed, None),
+        Err(_) => ask(NEWEST, Some(PAGE)),
+    }
+}
+
+fn ask(feed: &str, page: Option<&str>) -> Result<Option<Release>, Trouble> {
     let answer = agent()
-        .get(&feed)
+        .get(feed)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .call();
-    match answer {
-        Err(ureq::Error::StatusCode(404)) => Ok(None),
-        Err(e) => Err(e.into()),
-        Ok(mut answer) => Release::read(&answer.body_mut().read_to_string()?),
+    match (answer, page) {
+        (Err(ureq::Error::StatusCode(404)), _) => Ok(None),
+        (Err(ureq::Error::StatusCode(403 | 429)), Some(page)) => {
+            Ok(Release::at(&agent().head(page).call()?.get_uri().to_string()))
+        }
+        (Err(e), _) => Err(e.into()),
+        (Ok(mut answer), _) => Release::read(&answer.body_mut().read_to_string()?),
     }
 }
 
@@ -121,7 +147,8 @@ fn fetch_signed(release: &Release, key: &str, share: impl FnMut(f32)) -> Result<
     // The small one first: without it the other is of no use.
     let signature = agent().get(&signature.url).call()?.body_mut().read_to_string()?;
     let mut answer = agent().get(&file.url).call()?;
-    let bytes = read(answer.body_mut().as_reader(), file.size, share)?;
+    let size = if file.size > 0 { file.size } else { answer.body().content_length().unwrap_or(0) };
+    let bytes = read(answer.body_mut().as_reader(), size, share)?;
     check(&bytes, &signature, key, &release.version)?;
     Ok(bytes)
 }
@@ -197,9 +224,12 @@ mod tests {
                 while lines.read_line(&mut String::new()).unwrap() > 2 {}
                 let name = asked.split(' ').nth(1).unwrap().trim_start_matches('/');
                 let Some(bytes) = files.get(name) else {
-                    stream
-                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                        .unwrap();
+                    let says = match name {
+                        "limited" => "403 Forbidden",
+                        "latest" => "302 Found\r\nLocation: /releases/tag/v2.1.0",
+                        _ => "404 Not Found",
+                    };
+                    write!(stream, "HTTP/1.1 {says}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
                     continue;
                 };
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len())
@@ -240,6 +270,31 @@ mod tests {
         });
         assert_eq!(bytes.unwrap(), file);
         assert_eq!(last, 1.0);
+    }
+
+    #[test]
+    fn if_too_many_have_asked_its_page_leads_there() {
+        let (pair, file) = (Pair::new(), vec![7u8; 1000]);
+        let address = serves(
+            HashMap::from([
+                ("releases/tag/v2.1.0", vec![]),
+                ("releases/download/v2.1.0/Mouse-Master-x86_64.AppImage", file.clone()),
+                ("releases/download/v2.1.0/Mouse-Master-x86_64.AppImage.sig", pair.signs(&file, "2.1.0").into()),
+            ]),
+            false,
+        );
+        let (feed, page) = (format!("{address}/limited"), format!("{address}/latest"));
+        let found = ask(&feed, Some(&page)).unwrap().unwrap();
+        assert!(found.version == "2.1.0" && found.page.ends_with("/releases/tag/v2.1.0") && found.can_be_fetched());
+        let mut last = 0.0;
+        assert_eq!(fetch_signed(&found, &pair.public(), |share| last = share).unwrap(), file);
+        assert_eq!(last, 1.0);
+        // There is no other way to somebody else's feed, and without a release there is no page of one.
+        assert_eq!(
+            ask(&feed, None).unwrap_err().to_string(),
+            "GitHub is limiting requests right now. Try again later."
+        );
+        assert_eq!(Release::at("https://github.com/burakgon/mouse-master/releases"), None);
     }
 
     #[test]

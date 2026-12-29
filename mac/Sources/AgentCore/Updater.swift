@@ -119,8 +119,8 @@ final class Updater {
     nonisolated static func latestRelease(of repository: String, userAgent: String) async throws -> GitHubRelease? {
         // UpdateFeedURL (defaults) stands in for GitHub when trying out updates; what it
         // offers still has to be signed by the team.
-        let feed = UserDefaults.standard.string(forKey: "UpdateFeedURL")
-            ?? "https://api.github.com/repos/\(repository)/releases/latest"
+        let other = UserDefaults.standard.string(forKey: "UpdateFeedURL")
+        let feed = other ?? "https://api.github.com/repos/\(repository)/releases/latest"
         guard let url = URL(string: feed) else {
             throw UpdateError.message("Invalid update feed \(feed).")
         }
@@ -132,9 +132,23 @@ final class Updater {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         // Nothing published yet.
         if code == 404 { return nil }
+        if other == nil, code == 403 || code == 429 { return try await releaseByItsPage(of: repository, userAgent: userAgent) }
         guard code == 200 else { throw UpdateError.http(code) }
         let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
         return release.draft || release.prerelease ? nil : release
+    }
+
+    /// All who share one address, a whole office or street, may ask GitHub 60 times an hour
+    /// together. After that the page of the newest release still says which one it is.
+    nonisolated static func releaseByItsPage(of repository: String, userAgent: String) async throws -> GitHubRelease? {
+        guard let latest = URL(string: "https://github.com/\(repository)/releases/latest") else { return nil }
+        var request = URLRequest(url: latest, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.httpMethod = "HEAD"
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200, let page = response.url else { throw UpdateError.http(code) }
+        return GitHubRelease(at: page)
     }
 
     // MARK: Fetching
