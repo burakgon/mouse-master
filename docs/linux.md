@@ -19,11 +19,13 @@ Until then, and whenever you pause it, your mouse works as it came.
 | | KDE Plasma | Hyprland | Sway | GNOME | Others on X11 |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Buttons, hold and move, keys, wheel, pointer | ● | ● | ● | ● | ● |
-| Overview, desktops, windows | ● | ● | ● | by its shortcuts | by the usual shortcuts |
+| Close, full screen, lock | ● | ● | ● | ● | ● |
+| The next desktop, and windows | ● | ● | ● | by its shortcuts | |
+| Overview | ● | with the plugin hyprexpo | | by its shortcuts | |
 | A setup for each app | ● | ● | ● | on X11 | ● |
 | Symbol in the tray | ● | if your bar has a tray | if your bar has a tray | with an extension | ● |
 
-GNOME on Wayland doesn't tell anybody which app is in front. So there your mouse does the same everywhere, and the window says so.
+What isn't there for your desktop isn't offered either. If it has a shortcut for it, give that to the button. GNOME on Wayland doesn't tell anybody which app is in front. So there your mouse does the same everywhere, and the window says so.
 
 ## When something is wrong
 
@@ -63,7 +65,7 @@ $ mouse-masterctl info                      # everything about one
 $ mouse-masterctl set dpi=1600 smartShift=true
 $ mouse-masterctl bind back copy
 $ mouse-masterctl bind right gestures       # hold it and move
-$ mouse-masterctl bind middle '{"type":"text","text":"Best regards"}'
+$ mouse-masterctl bind middle '{"type":"open","target":"https://bgnresearch.com"}'
 $ mouse-masterctl actions                   # everything a button can do on this desktop
 $ mouse-masterctl monitor                   # what you press, as it happens
 $ mouse-masterctl update                    # is there a new version?
@@ -73,6 +75,6 @@ Everything is also in one file that is made to be read, `~/.config/mouse-master/
 
 ## How it works
 
-The service is one small program in Rust. It asks for nothing you haven't set: a mouse without anything of its own isn't even listened to. Mice of Logitech are talked to directly, in their own language (HID++), and only the buttons you have given something are taken from them. Those of everybody else are heard through the system, and passed on without what you have changed. Keys, clicks and scrolling go out through `uinput`, so every desktop and every app understands them. The window is another program, and there only while it is open. [More about how it is built](../linux/docs/architecture.md)
+The service is one small program in Rust. A mouse that nothing is set for stays as it came: of that one it only hears the buttons, so that the window can show which one you press. Mice of Logitech are talked to directly, in their own language (HID++), and only the buttons you have given something are taken from them. Those of everybody else are heard through the system, and passed on without what you have changed. Keys, clicks and scrolling go out through `uinput`, so every desktop and every app understands them. The window is another program, and there only while it is open. [More about how it is built](../linux/docs/architecture.md)
 
-New versions are looked for once in a while, fetched while the window is closed, and only taken if they are signed by us. In *Settings* you can turn that off.
+A few times a day it looks for a new version and fetches it. That one is only taken if it is signed by us and starts on your computer, and it takes over while the window is closed. In *Settings* you can turn that off.
