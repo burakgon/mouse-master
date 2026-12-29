@@ -62,26 +62,35 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  # The tests and the app take about as long as each other and need nothing from each other.
   mac:
-    name: Mac
+    name: Mac, ${{ matrix.what }}
     needs: touched
     if: needs.touched.outputs.mac == 'true'
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [tests, app]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - name: Use the newest Xcode
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -vi -e beta -e candidate | sort -V | tail -1)"
           swift --version
-      - run: swift test --package-path mac --parallel --skip LiveTapTests
+      - if: matrix.what == 'tests'
+        run: swift test --package-path mac --parallel --skip LiveTapTests
       # Real clicks through a real system, which nobody wants on the computer they sit at.
-      - run: swift test --package-path mac --skip-build --filter LiveTapTests
+      - if: matrix.what == 'tests'
+        run: swift test --package-path mac --skip-build --filter LiveTapTests
         env:
           MOUSE_MASTER_LIVE: 1
-      - run: CODESIGN_IDENTITY=- mac/scripts/build.sh
+      - if: matrix.what == 'app'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - if: matrix.what == 'app'
+        run: CODESIGN_IDENTITY=- mac/scripts/build.sh

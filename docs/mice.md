@@ -12,7 +12,7 @@ All of them. A mouse from a drawer works, and so does one that came out this mor
 
 It doesn't matter whether it is connected by cable, by receiver or by Bluetooth. Two of the same kind are told apart as well as they tell themselves apart.
 
-**What it looks like.** Nobody can know that of every mouse. If yours isn't one that Mouse Master knows, it asks you once which of four it resembles, and you can give it a name.
+**What it looks like.** Nobody can know that of every mouse. If yours isn't one that Mouse Master knows, it takes the shape that goes with its buttons. On the page *About* you can pick another one, and give the mouse a name.
 
 ## Mice that can do more
 
@@ -28,7 +28,7 @@ A mouse can do some things only by itself, and it has to be asked for them in it
 | **Haptics** | how strongly the MX Master 4 taps your hand, and when |
 | **Gaming mice** | how often a second they report, and whether they follow their own memory or this computer |
 
-What is set there is set in the mouse, so the pointer and the wheel take no detour through your computer.
+The resolution, the clicks of the wheel and the haptics are set in the mouse itself, so they cost your computer nothing.
 
 ### How sure we are
 

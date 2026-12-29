@@ -123,18 +123,30 @@ final class LiveTapTests: XCTestCase {
 
     /// While a button is held every bit of the way goes through the tap: it mustn't hold anything up.
     func testItIsFast() async throws {
+        await set(nil)
+        let without = try await way()
         await set(TapPlan(buttons: [3: .mouse(.middle)]))
         hand.down(3)
         await settle()
-        program.saw = []
-        let start = ContinuousClock.now
-        for _ in 0..<500 { hand.move(1, 0, holding: 3) }
-        for _ in 0..<100 where program.saw.count < 100 { try await Task.sleep(for: .milliseconds(5)) }
-        let each = (ContinuousClock.now - start) / 500
+        let with = try await way(holding: 3)
         hand.up(3)
-        XCTAssertFalse(program.saw.isEmpty)
-        XCTAssertLessThan(each, .milliseconds(2))
-        print("a move takes \(each) from the driver to a program")
+        await settle()
+        print("from the driver to a program a move takes \(with), and \(without) without the tap")
+        XCTAssertLessThan(with - without, .milliseconds(1))
+    }
+
+    private struct Lost: Error { var move: Int }
+
+    /// How long a move is under way: the one in the middle of 300 that go one by one.
+    private func way(holding button: Int? = nil) async throws -> Duration {
+        var took: [Duration] = []
+        for i in 0..<300 {
+            let start = ContinuousClock.now
+            hand.move(i % 2 == 0 ? 3 : -3, 0, holding: button, rest: 0)
+            guard await program.next() else { throw Lost(move: i) }
+            took.append(ContinuousClock.now - start)
+        }
+        return took.sorted()[took.count / 2]
     }
 }
 
@@ -150,12 +162,12 @@ private final class Hand {
 
     deinit { IOServiceClose(driver) }
 
-    private func post(_ type: Int32, options: Int = 0, _ fill: (inout NXEventData) -> Void) {
+    private func post(_ type: Int32, options: Int = 0, rest: useconds_t = 500, _ fill: (inout NXEventData) -> Void) {
         var data = NXEventData()
         fill(&data)
         let at = CGEvent(source: nil)?.location ?? .zero
         IOHIDPostEvent(driver, UInt32(type), IOGPoint(x: Int16(at.x), y: Int16(at.y)), &data, UInt32(kNXEventDataVersion), 0, IOOptionBits(options))
-        usleep(500)
+        if rest > 0 { usleep(rest) }
     }
 
     func down(_ button: Int) { click(button, [NX_LMOUSEDOWN, NX_RMOUSEDOWN, NX_OMOUSEDOWN]) }
@@ -174,9 +186,9 @@ private final class Hand {
         }
     }
 
-    func move(_ dx: Int, _ dy: Int, holding button: Int? = nil) {
+    func move(_ dx: Int, _ dy: Int, holding button: Int? = nil, rest: useconds_t = 500) {
         let type = button.map { [NX_LMOUSEDRAGGED, NX_RMOUSEDRAGGED, NX_OMOUSEDRAGGED][min($0, 2)] } ?? NX_MOUSEMOVED
-        post(type, options: Int(kIOHIDSetRelativeCursorPosition)) {
+        post(type, options: Int(kIOHIDSetRelativeCursorPosition), rest: rest) {
             $0.mouseMove.dx = Int32(dx)
             $0.mouseMove.dy = Int32(dy)
         }
@@ -199,6 +211,8 @@ private final class Witness {
     }
     var saw: [Saw] = []
     private var port: CFMachPort?
+    private var count = 0
+    private var waits: CheckedContinuation<Bool, Never>?
 
     init?() {
         let types: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
@@ -220,7 +234,23 @@ private final class Witness {
         port = nil
     }
 
+    /// Whether something comes within a second.
+    func next() async -> Bool {
+        let before = count
+        return await withCheckedContinuation { on in
+            waits = on
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if self.count == before { self.goes(on: false) } }
+        }
+    }
+
+    private func goes(on came: Bool) {
+        waits?.resume(returning: came)
+        waits = nil
+    }
+
     private func take(_ type: CGEventType, _ event: CGEvent) {
+        count += 1
+        goes(on: true)
         let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
         switch type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown: saw.append(.down(button))
