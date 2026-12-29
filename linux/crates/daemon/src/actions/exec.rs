@@ -64,6 +64,20 @@ impl Executor {
         self.input.as_ref()
     }
 
+    /// Opens the window or brings it to the front. `show`: `news`, `settings` or the id of a mouse. `token`: what the
+    /// desktop has given out for that.
+    pub async fn open_window(&self, show: &str, token: Option<String>) {
+        let file = mouse_master_update::place().map(|p| p.to_string_lossy().into_owned());
+        let mut command = env::shell_quote(file.as_deref().unwrap_or("mouse-master"));
+        if !show.is_empty() {
+            command += &format!(" --show {}", env::shell_quote(show));
+        }
+        if let Some(token) = token {
+            command = format!("XDG_ACTIVATION_TOKEN={} {command}", env::shell_quote(&token));
+        }
+        env::spawn_shell(self.conn.as_ref(), self.desktop(), &command).await;
+    }
+
     fn with_input(&self, f: impl FnOnce(&SharedInput)) {
         match &self.input {
             Some(input) => f(input),
@@ -216,8 +230,8 @@ impl Executor {
                 tokio::spawn(async move { this.desktop_op(op).await });
             }
             Impl::OpenApp => {
-                let (conn, desktop) = (self.conn.clone(), self.desktop());
-                tokio::spawn(async move { env::spawn_shell(conn.as_ref(), desktop, "mouse-master").await });
+                let this = self.clone();
+                tokio::spawn(async move { this.open_window("", None).await });
             }
             Impl::Command(command) => {
                 let (conn, desktop) = (self.conn.clone(), self.desktop());

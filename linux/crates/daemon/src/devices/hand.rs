@@ -45,6 +45,12 @@ impl Hand {
 
     /// Something was pressed or let go, whoever takes care of what it does.
     pub fn told(&self, control: &str, pressed: bool) {
+        let button = (self.device.clone(), control.to_string());
+        if pressed {
+            self.shared.down.lock().insert(button);
+        } else {
+            self.shared.down.lock().remove(&button);
+        }
         self.shared.emit(DaemonEvent::Button { device: self.device.clone(), control: control.into(), pressed });
     }
 
@@ -140,6 +146,7 @@ impl Hand {
             self.told(&control, false);
             self.shared.executor.release(&action, Some(&self.mailbox));
         }
+        self.shared.down.lock().retain(|(device, _)| *device != self.device);
     }
 }
 

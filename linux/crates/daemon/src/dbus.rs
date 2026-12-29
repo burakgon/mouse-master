@@ -65,21 +65,36 @@ impl Shared {
     }
 }
 
+/// Waits until nobody on the bus has this name.
+pub async fn gone(conn: &zbus::Connection, name: &str) -> zbus::Result<()> {
+    let bus = zbus::fdo::DBusProxy::new(conn).await?;
+    let mut changes = bus.receive_name_owner_changed_with_args(&[(0, name)]).await?;
+    // It may be gone already.
+    while bus.name_has_owner(name.try_into()?).await? {
+        changes.next().await;
+    }
+    Ok(())
+}
+
 /// Waits until a client has left the bus, and forgets it.
 async fn see_off(conn: zbus::Connection, shared: Arc<Shared>, client: String) {
-    let watch = async {
-        let bus = zbus::fdo::DBusProxy::new(&conn).await?;
-        let mut changes = bus.receive_name_owner_changed_with_args(&[(0, client.as_str())]).await?;
-        // It may have left already.
-        if bus.name_has_owner(client.as_str().try_into()?).await? {
-            changes.next().await;
-        }
-        zbus::Result::Ok(())
-    };
-    if let Err(e) = watch.await {
+    if let Err(e) = gone(&conn, &client).await {
         warn!("cannot see when {client} leaves: {e}");
     }
     shared.leaves(&client);
+}
+
+/// Closes the window, if there is one. It would have the service come back.
+pub async fn close_window(conn: &zbus::Connection) {
+    const NAME: &str = "io.github.burakgon.MouseMaster.Window";
+    const PATH: &str = "/io/github/burakgon/MouseMaster/Window";
+    let closed = async {
+        conn.call_method(Some(NAME), PATH, Some("io.github.burakgon.MouseMaster.Window1"), "Leave", &()).await?;
+        gone(conn, NAME).await
+    };
+    if let Err(e) = tokio::time::timeout(Duration::from_secs(2), closed).await {
+        debug!("the window stays: {e}");
+    }
 }
 
 pub struct DaemonIface {
@@ -213,7 +228,7 @@ pub async fn tell(conn: zbus::Connection, shared: Arc<Shared>) {
                 told.clear();
                 continue;
             }
-            let state = json(&Message::State { state: shared.state() });
+            let state = json(&Message::State { state: Box::new(shared.state()) });
             if state != told {
                 say(&state).await;
                 told = state;

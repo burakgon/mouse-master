@@ -48,7 +48,7 @@ pub struct Reply {
 #[derive(Debug, Serialize)]
 #[serde(tag = "event", rename_all = "kebab-case")]
 pub enum Message<'a> {
-    State { state: State },
+    State { state: Box<State> },
     Button { device: &'a str, control: &'a str, pressed: bool },
     Gesture { device: &'a str, control: &'a str, gesture: &'a str },
     Motion { device: &'a str, dx: i32, dy: i32 },
@@ -68,8 +68,39 @@ pub struct State {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows_apps: Option<bool>,
     pub conflicts: Vec<Conflict>,
+    /// Not said by a copy that can't be replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<Update>,
     pub news: Option<String>,
     pub actions: Vec<&'static str>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Update {
+    pub phase: Phase,
+    pub available: bool,
+    pub latest_version: Option<String>,
+    pub notes: Option<String>,
+    #[serde(rename = "pageURL")]
+    pub page_url: Option<String>,
+    /// How much of it is here, from 0 to 1.
+    pub progress: f32,
+    /// In a sentence for people.
+    pub error: Option<String>,
+    /// In milliseconds since 1970.
+    pub checked_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    #[default]
+    Idle,
+    Checking,
+    Downloading,
+    Ready,
+    Installing,
 }
 
 #[derive(Debug, Serialize)]

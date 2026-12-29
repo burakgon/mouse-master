@@ -27,7 +27,17 @@ struct Kept {
     seen: String,
     /// The one that ran last.
     ran: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waits: Option<Waits>,
     devices: Vec<DeviceSnapshot>,
+}
+
+/// A newer version that is in place already. This one goes on until that one is started.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Waits {
+    pub version: String,
+    /// It was to take over, and didn't. It isn't tried again and again.
+    pub tried: bool,
 }
 
 pub struct Memory {
@@ -42,8 +52,8 @@ impl Memory {
     pub fn open(path: PathBuf, config: &Path) -> Memory {
         let read = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok());
         let first = if config.exists() { "0.1.0" } else { VERSION };
-        let mut kept =
-            read.unwrap_or_else(|| Kept { seen: first.into(), ran: first.into(), devices: Default::default() });
+        let mut kept = read.unwrap_or_else(|| Kept { seen: first.into(), ran: first.into(), ..Default::default() });
+        kept.waits = kept.waits.filter(|w| newer(&w.version, VERSION));
         let before = std::mem::replace(&mut kept.ran, VERSION.into());
         let updated_from = newer(VERSION, &before).then_some(before);
         Memory { path, kept: Mutex::new(kept), updated_from }
@@ -57,6 +67,14 @@ impl Memory {
     pub fn news(&self) -> Option<String> {
         let seen = self.kept.lock().seen.clone();
         newer(VERSION, &seen).then_some(seen)
+    }
+
+    pub fn waits(&self) -> Option<Waits> {
+        self.kept.lock().waits.clone()
+    }
+
+    pub fn wait(&self, version: &str, tried: bool) {
+        self.kept.lock().waits = Some(Waits { version: version.into(), tried });
     }
 
     pub fn seen_news(&self) {
@@ -125,6 +143,20 @@ mod tests {
         assert_eq!((memory.news().as_deref(), memory.updated_from.as_deref()), (Some("0.1.0"), None));
         memory.seen_news();
         assert_eq!(memory.news(), None);
+    }
+
+    #[test]
+    fn a_version_that_waits_does_so_until_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        let waits = |version: &str| {
+            let memory = Memory::open(state.clone(), dir.path());
+            memory.wait(version, true);
+            std::fs::write(&state, serde_json::to_string(&*memory.kept.lock()).unwrap()).unwrap();
+            Memory::open(state.clone(), dir.path()).waits()
+        };
+        assert_eq!(waits("9.0.0"), Some(Waits { version: "9.0.0".into(), tried: true }));
+        assert_eq!((waits(VERSION), waits("1.9.9")), (None, None));
     }
 
     #[test]

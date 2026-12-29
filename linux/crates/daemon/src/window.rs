@@ -17,7 +17,7 @@ use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
 use crate::apps::Apps;
-use crate::dbus::{BUS_NAME, OBJECT_PATH, TRACKER_INTERFACE};
+use crate::dbus::{self, BUS_NAME, OBJECT_PATH, TRACKER_INTERFACE};
 use crate::env::{self, Desktop};
 use crate::hyprland;
 use crate::x11;
@@ -150,7 +150,9 @@ pub async fn run(
                     continue;
                 }
                 // Activations arrive through D-Bus; wait until KWin goes away.
-                wait_name_vanished(&conn, "org.kde.KWin").await;
+                if let Err(e) = dbus::gone(&conn, "org.kde.KWin").await {
+                    debug!("cannot see when KWin goes: {e}");
+                }
             }
             Desktop::Hyprland => {
                 if let Err(e) = hyprland_events(&app_tx).await {
@@ -210,20 +212,6 @@ pub async fn name(mut from: watch::Receiver<ActiveApp>, to: watch::Sender<Active
         apps = kept;
         debug!("in front: {} ({})", app.name, app.app_id);
         to.send_if_modified(|current| std::mem::replace(current, app.clone()) != app);
-    }
-}
-
-async fn wait_name_vanished(conn: &zbus::Connection, name: &str) {
-    use futures::StreamExt;
-    let Ok(proxy) = zbus::fdo::DBusProxy::new(conn).await else { return };
-    let Ok(mut changes) = proxy.receive_name_owner_changed().await else { return };
-    while let Some(signal) = changes.next().await {
-        if let Ok(args) = signal.args()
-            && args.name().as_str() == name
-            && args.new_owner().is_none()
-        {
-            return;
-        }
     }
 }
 

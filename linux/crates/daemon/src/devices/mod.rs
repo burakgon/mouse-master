@@ -10,7 +10,7 @@ pub mod plain;
 pub mod power;
 pub mod snapshot;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +24,7 @@ use crate::conflicts::Conflict;
 use crate::dbus::Clients;
 use crate::memory::Memory;
 use crate::notify::Notifier;
+use crate::updates::Updates;
 use crate::window::ActiveApp;
 use ear::Heard;
 use mice::{Claims, MouseNode};
@@ -140,6 +141,9 @@ pub struct Shared {
     pub registry: Registry,
     pub claims: Claims,
     pub events: broadcast::Sender<DaemonEvent>,
+    /// The buttons that are held: of which mouse, and which one.
+    pub down: Mutex<HashSet<(String, String)>>,
+    pub updates: Updates,
     pub active_app: watch::Receiver<ActiveApp>,
     /// Whether the desktop says which app that is.
     pub follows_apps: watch::Receiver<bool>,

@@ -17,6 +17,8 @@ mod service;
 mod session;
 mod thumbwheel;
 mod touchpad;
+mod tray;
+mod updates;
 mod window;
 mod x11;
 
@@ -39,6 +41,7 @@ use crate::devices::mice::{self, Change, Facts, MouseNode};
 use crate::devices::{DaemonEvent, DeviceMsg, Shared};
 use crate::input::InputSink;
 use crate::memory::Memory;
+use crate::updates::Updates;
 use crate::window::ActiveApp;
 
 #[derive(Parser, Debug)]
@@ -88,7 +91,7 @@ fn main() -> Result<()> {
 }
 
 async fn run(args: Args) -> Result<()> {
-    info!("Mouse Master {} starting", env!("CARGO_PKG_VERSION"));
+    info!("Mouse Master {} starting", memory::VERSION);
     let (config_path, memory_path) = match (args.config, args.demo) {
         (Some(path), _) => (path.clone(), path.with_extension("state.json")),
         (None, true) => {
@@ -111,6 +114,9 @@ async fn run(args: Args) -> Result<()> {
     let (present_tx, present_rx) = watch::channel(true);
     let (events_tx, _) = broadcast::channel(512);
 
+    // Trying it out doesn't replace what is really there, unless that is what is tried out.
+    let is_real = !args.demo || std::env::var_os("MOUSE_MASTER_FEED").is_some();
+    let place = is_real.then(mouse_master_update::place).flatten();
     // In demo mode nothing is sent to the desktop.
     let action_conn = (!args.demo).then(|| conn.clone());
     let executor = actions::exec::Executor::new(input.clone(), action_conn, desktop_rx.clone());
@@ -129,6 +135,8 @@ async fn run(args: Args) -> Result<()> {
         monitoring: Default::default(),
         conflicts: Default::default(),
         denied: Default::default(),
+        down: Default::default(),
+        updates: Updates::new(place, memory.waits().map(|w| w.version)),
         memory,
         quit: Notify::new(),
     });
@@ -157,6 +165,12 @@ async fn run(args: Args) -> Result<()> {
     tokio::spawn(dbus::tell(conn.clone(), shared.clone()));
     tokio::spawn(memory::keep(shared.clone()));
     tokio::spawn(conflicts::watch(shared.clone()));
+    tokio::spawn(tray::run(shared.clone()));
+    tokio::spawn(updates::run(shared.clone()));
+    if let Some(before) = &shared.memory.updated_from {
+        info!("an update: {before} ran here before");
+        shared.osd(format!("Updated to {}", memory::VERSION));
+    }
     tokio::spawn(window::run(conn.clone(), desktop_tx, window_tx, Arc::new(follows_tx)));
     tokio::spawn(window::name(window_rx, app_tx));
     {
@@ -208,8 +222,11 @@ async fn run(args: Args) -> Result<()> {
 
     tokio::select! {
         _ = wait_for_exit() => {}
-        // Whoever has asked for it still gets an answer.
-        _ = shared.quit.notified() => tokio::time::sleep(Duration::from_millis(50)).await,
+        _ = shared.quit.notified() => {
+            // Whoever has asked for it still gets an answer.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            dbus::close_window(&conn).await;
+        }
     }
     info!("shutting down");
 

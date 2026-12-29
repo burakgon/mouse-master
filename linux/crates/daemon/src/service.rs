@@ -27,6 +27,7 @@ impl Shared {
             active_app: (!id.is_empty()).then_some(AppInFront { id, name: app.name }),
             follows_apps: (!*self.follows_apps.borrow()).then_some(false),
             conflicts: self.conflicts.lock().clone(),
+            update: self.updates.now(),
             news: self.memory.news(),
             actions: catalog::available(desktop),
         }
@@ -38,12 +39,13 @@ impl Shared {
             return Reply { ok: true, state: Some(self.state()), ..Default::default() };
         }
         match self.act(request).await {
-            Ok(()) => Reply { ok: true, ..Default::default() },
+            Ok(text) => Reply { ok: true, text, ..Default::default() },
             Err(error) => Reply { error: Some(error), ..Default::default() },
         }
     }
 
-    async fn act(self: &Arc<Self>, request: Request) -> Outcome {
+    /// May have something to say about it.
+    async fn act(self: &Arc<Self>, request: Request) -> Result<Option<String>, String> {
         match request {
             Request::Hello { .. } | Request::State | Request::Monitor { .. } => {}
             Request::SetDeviceConfig { device, device_config } => self.set_device(&device, *device_config)?,
@@ -89,16 +91,15 @@ impl Shared {
             }
             Request::Allow {} => return Err("Only the window can ask for that.".into()),
             Request::QuitConflict { name } => conflicts::quit(self, &name)?,
-            Request::CheckUpdates | Request::InstallUpdate => {
-                return Err("This copy of Mouse Master can’t replace itself.".into());
-            }
+            Request::CheckUpdates => return self.check_updates().await.map(Some),
+            Request::InstallUpdate => self.install_update().await?,
             Request::SeenNews => {
                 self.memory.seen_news();
                 self.emit(DaemonEvent::Changed);
             }
             Request::Quit => self.quit.notify_one(),
         }
-        Ok(())
+        Ok(None)
     }
 
     fn set_device(&self, id: &str, mut config: DeviceConfig) -> Outcome {
@@ -127,6 +128,9 @@ impl Shared {
         let mut general: crate::config::General = serde_json::from_value(all).map_err(|e| e.to_string())?;
         general.low_battery_percent = general.low_battery_percent.min(100);
         let paused = general.paused;
+        if general.check_for_updates && !before.check_for_updates {
+            self.updates.wanted.notify_one();
+        }
         self.config.update(|c| c.general = general);
         if paused != before.paused {
             info!("{}", if paused { "paused" } else { "resumed" });

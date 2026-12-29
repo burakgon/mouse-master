@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 hidpp.workspace = true
+mouse-master-update.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -23,6 +24,7 @@ evdev.workspace = true
 udev.workspace = true
 libc.workspace = true
 x11rb.workspace = true
+ksni.workspace = true
 dirs.workspace = true
 clap.workspace = true
 futures.workspace = true

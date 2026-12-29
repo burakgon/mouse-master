@@ -68,6 +68,8 @@ impl Harness {
             monitoring: Default::default(),
             conflicts: Default::default(),
             denied: Default::default(),
+            down: Default::default(),
+            updates: Default::default(),
             memory: Memory::open(dir.path().join("state.json"), &dir.path().join("config.toml")),
             quit: Notify::new(),
         });
