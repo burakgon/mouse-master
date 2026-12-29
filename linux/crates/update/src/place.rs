@@ -2,7 +2,7 @@
 
 use std::{
     env, fs, io,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -63,31 +63,54 @@ pub fn put(place: &Path, mode: u32, write: impl FnOnce(&mut fs::File) -> io::Res
     })
 }
 
-/// The new version takes the place of the file that runs. What runs keeps the old one until it ends.
+/// The new version takes the place of the file that runs, if it starts on this computer at all: otherwise nobody would
+/// be left to put that right. What runs keeps the old one until it ends.
 pub fn put_in_place(bytes: &[u8]) -> Result<PathBuf, Trouble> {
     let place = place().ok_or_else(|| Trouble::from(io::Error::from(io::ErrorKind::NotFound)))?;
-    put(&place, 0o755, |file| io::Write::write_all(file, bytes))?;
-    Ok(place)
+    let next = place.with_file_name(".mouse-master.next");
+    put(&next, 0o755, |file| io::Write::write_all(file, bytes))?;
+    let starts = apart(&next, &["--wait"], "--version").status().is_ok_and(|s| s.success());
+    let done = if starts {
+        fs::rename(&next, &place).map_err(Trouble::from)
+    } else {
+        Err(Trouble::new("The new version doesn’t start on this computer, so this one stays."))
+    };
+    done.map(|()| place).inspect_err(|_| {
+        let _ = fs::remove_file(&next);
+    })
 }
 
 /// Starts the new one, which replaces the service that asks for it, and brings back the window if there is one.
 pub fn take_over(place: &Path) -> Result<(), Trouble> {
-    let quiet = |mut command: Command| {
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut new = apart(place, &["--unit=mouse-master-update"], "--settle").spawn()?;
+    if has_systemd() {
+        // This only waits until it is started.
+        let started = new.wait()?.success();
+        return if started { Ok(()) } else { Err(Trouble::new("The new version can’t be started.")) };
+    }
+    std::thread::spawn(move || new.wait());
+    Ok(())
+}
+
+/// The user's own systemd can be asked.
+pub fn has_systemd() -> bool {
+    env::var_os("XDG_RUNTIME_DIR").is_some_and(|run| Path::new(&run).join("systemd/private").exists())
+}
+
+/// Whatever the service starts ends with it, and isn't allowed to open the file. The user's systemd starts it apart from
+/// that.
+fn apart(file: &Path, how: &[&str], what: &str) -> Command {
+    let mut command = if has_systemd() {
+        let mut command = Command::new("systemd-run");
+        command.args(["--user", "--collect", "--quiet"]).args(how).arg("--").arg(file);
+        command
+    } else {
+        let mut command = Command::new(file);
+        command.process_group(0);
         command
     };
-    // Whatever the service starts ends with it. The user's manager starts it apart from that.
-    let mut apart = Command::new("systemd-run");
-    apart.args(["--user", "--collect", "--quiet", "--unit=mouse-master-update", "--"]).arg(place).arg("--settle");
-    if quiet(apart).status().is_ok_and(|s| s.success()) {
-        return Ok(());
-    }
-    use std::os::unix::process::CommandExt;
-    let mut alone = Command::new(place);
-    alone.arg("--settle").process_group(0);
-    let mut child = quiet(alone).spawn()?;
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    command.arg(what).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command
 }
 
 #[cfg(test)]
@@ -113,8 +136,13 @@ mod tests {
         assert_eq!(Trouble::from(full.unwrap_err()).to_string(), "There isn’t enough room on the disk.");
         assert_eq!(fs::read(&file).unwrap(), b"old");
 
-        assert_eq!(put_in_place(b"new").unwrap(), there);
-        assert_eq!(fs::read(&file).unwrap(), b"new");
+        // One for newer systems, say.
+        assert!(put_in_place(b"#!/bin/sh\nexit 1").is_err() && put_in_place(b"\x7fELF").is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"old");
+
+        let new = b"#!/bin/sh\n[ $1 = --version ]";
+        assert_eq!(put_in_place(new).unwrap(), there);
+        assert_eq!(fs::read(&file).unwrap(), new);
         assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o755);
         assert_eq!(fs::read_dir(home.path().join("bin")).unwrap().count(), 1, "nothing is left lying around");
 
@@ -128,7 +156,7 @@ mod tests {
         // Moved or deleted since: whoever has done that doesn't want another one there.
         fs::remove_file(&file).unwrap();
         assert_eq!(place(), None);
-        assert!(put_in_place(b"newer").is_err() && !file.exists());
+        assert!(put_in_place(new).is_err() && !file.exists());
         note(None).unwrap();
         note(None).unwrap();
     }

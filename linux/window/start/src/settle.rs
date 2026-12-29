@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mouse_master_update::{data, note, put};
+use mouse_master_update::{data, has_systemd, note, put};
 use zbus::blocking::{Connection, fdo::DBusProxy};
 
 use crate::{File, ID, VERSION, open, outside};
@@ -297,11 +297,6 @@ impl Changes {
             };
         }
     }
-}
-
-/// The user's own systemd can be asked.
-fn has_systemd() -> bool {
-    env::var_os("XDG_RUNTIME_DIR").is_some_and(|run| Path::new(&run).join("systemd/private").exists())
 }
 
 fn systemctl(args: &[&str]) -> bool {

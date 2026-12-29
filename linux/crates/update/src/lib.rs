@@ -16,7 +16,7 @@ mod trouble;
 
 #[cfg(feature = "fetch")]
 pub use fetch::{Release, fetch, newest};
-pub use place::{data, note, place, put, put_in_place, take_over};
+pub use place::{data, has_systemd, note, place, put, put_in_place, take_over};
 pub use trouble::Trouble;
 
 /// This version. It stands in one place for the Mac and for Linux, at the root.
