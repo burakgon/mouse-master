@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::Serialize;
 use tracing::{debug, warn};
@@ -112,6 +113,37 @@ pub async fn session_environment(conn: Option<&zbus::Connection>) -> HashMap<Str
     env
 }
 
+/// Has the user's systemd run a shell command. Whatever the service starts by itself ends with it, so with every update,
+/// and may do no more than the service.
+async fn run_apart(conn: &zbus::Connection, command: &str) -> zbus::Result<()> {
+    use zbus::zvariant::Value;
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    // What only says something about the service itself.
+    const OWN: [&str; 5] =
+        ["INVOCATION_ID", "JOURNAL_STREAM", "MEMORY_PRESSURE_WATCH", "MEMORY_PRESSURE_WRITE", "SYSTEMD_EXEC_PID"];
+    let known = systemd_environment(Some(conn)).await;
+    let ours = std::env::vars().filter(|(name, _)| !known.contains_key(name) && !OWN.contains(&name.as_str()));
+    let ours: Vec<String> = ours.map(|(name, value)| format!("{name}={value}")).collect();
+    let name = format!("mouse-master-started-{}-{}.service", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+    let properties: Vec<(&str, Value)> = vec![
+        ("Description", "Started by Mouse Master".into()),
+        // What stands for something else is for the shell to know, and not for systemd.
+        ("ExecStartEx", vec![("/bin/sh", vec!["/bin/sh", "-c", command], vec!["no-env-expand"])].into()),
+        ("Environment", ours.into()),
+        ("StandardOutput", "null".into()),
+        ("StandardError", "null".into()),
+        ("Slice", "app.slice".into()),
+        // What the shell has started goes on without it.
+        ("KillMode", "process".into()),
+        ("CollectMode", "inactive-or-failed".into()),
+    ];
+    let others: Vec<(&str, Vec<(&str, Value)>)> = Vec::new();
+    let manager = Some("org.freedesktop.systemd1.Manager");
+    let (at, body) = ("/org/freedesktop/systemd1", (name, "fail", properties, others));
+    conn.call_method(Some("org.freedesktop.systemd1"), at, manager, "StartTransientUnit", &body).await?;
+    Ok(())
+}
+
 /// Runs a shell command detached from the service.
 pub async fn spawn_shell(conn: Option<&zbus::Connection>, desktop: Desktop, command: &str) {
     if desktop == Desktop::Hyprland
@@ -120,6 +152,12 @@ pub async fn spawn_shell(conn: Option<&zbus::Connection>, desktop: Desktop, comm
         match instance.exec(command).await {
             Ok(()) => return,
             Err(e) => warn!("Hyprland doesn't start {command:?}: {e}"),
+        }
+    }
+    if let Some(conn) = conn {
+        match run_apart(conn, command).await {
+            Ok(()) => return debug!("started: {command}"),
+            Err(e) => debug!("systemd doesn't start it: {e}"),
         }
     }
     let env = session_environment(conn).await;
