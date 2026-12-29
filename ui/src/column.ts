@@ -336,7 +336,7 @@ export class Column {
     bar.className = `bar ${s.at}`;
     this.title?.remove(), this.chain.el.remove();
     this.title = null;
-    const row = (s.at === 'home' || s.at === 'part') && s.each && !!mouse(s).id;
+    const row = (s.at === 'home' || s.at === 'part') && s.each && s.follows && !!mouse(s).id;
     if (!row) this.apps?.parentElement?.remove(), (this.apps = null), this.app_.to(null);
     else if (!this.apps || !this.apps.isConnected) {
       this.apps = h('div.apps', { role: 'radiogroup', 'aria-label': 'For which app', onscroll: () => this.runs() });

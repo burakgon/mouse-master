@@ -575,7 +575,7 @@ listen((s, was) => {
     // It is switched on: the light comes back into its glass.
     if (alive(s) && !turned && m.here !== w.here) (from.a = 1.5), (stage.word = ''), glass.flare(3.4), glass.hit(0, 0, 2.4), drip(0.07);
   }
-  if (moved || other || s.os !== was.os) {
+  if (moved || other || s.os !== was.os || s.follows !== was.follows) {
     meant = null;
     if (!first.makes) column.there(true);
     if (looks && !moved) column.retext();

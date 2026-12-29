@@ -199,7 +199,7 @@ export class Pages {
       ...(is ? [{ id: 'update', title: is.says, sub: is.does ? (is.does === 'Restart' ? 'It takes a second, and nothing you have set is lost' : undefined) : undefined, wide: true, ...(is.does ? { does: { name: is.does, strong: true, run: takesOver } } : null) }] : []),
       { id: 'on', title: 'Mouse Master is on', sub: 'Off, your mouse is as it came', wide: true, flip: flip(!s.paused, (v) => tune({ paused: !v })) },
       { id: 'start', title: 'Open at login', flip: flip(s.start, (v) => (set({ start: v }), void does({ cmd: 'set-start', flag: v }))) },
-      on('each', 'A setup for every app', undefined, {}, () => set({ app: 'all' })),
+      s.follows ? on('each', 'A setup for every app', undefined, {}, () => set({ app: 'all' })) : { id: 'each', title: 'A setup for every app', sub: 'This desktop doesn’t say which app is in front', says: 'Not here' },
       on('menu', mac ? 'Show in the menu bar' : 'Show in the tray'),
       on('level', 'With the battery level', undefined, { idle: () => !get().menu }),
       { id: 'h1', title: 'What it tells you', head: true },

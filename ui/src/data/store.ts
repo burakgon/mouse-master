@@ -45,8 +45,9 @@ export interface State {
   low: boolean;
   lowAt: number;
   sounds: boolean;
-  /** Every app may have a setup of its own. */
+  /** Every app may have a setup of its own; and the system says which one is in front. */
   each: boolean;
+  follows: boolean;
   newer: boolean;
   /** What the system lets it do: hear the mouse, and press keys. */
   hears: boolean;
@@ -73,7 +74,7 @@ export interface State {
 const first: State = {
   at: 'home', open: null, way: 'press', many: false, mouse: '', app: 'all',
   mice: [], sets: {}, now: {}, os: /Linux|X11/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? 'linux' : 'mac', desktop: '', lost: false,
-  paused: false, start: true, menu: true, level: false, screen: true, low: true, lowAt: 15, sounds: true, each: true, newer: true, hears: true, presses: true,
+  paused: false, start: true, menu: true, level: false, screen: true, low: true, lowAt: 15, sounds: true, each: true, follows: true, newer: true, hears: true, presses: true,
   version: '', update: null, news: null, rivals: [], front: null, went: {}, lights: 0, calls: null, met: false, knows: false,
 };
 const KEEP = 'mouse-master';
@@ -178,7 +179,7 @@ export const looksLike = (look: string) => edit((c) => ({ ...c, look }));
 const rows = new WeakMap<DeviceConfig, App[]>();
 /** Everywhere, and then every app that has a setup of its own on this mouse. */
 export function apps(s = state): App[] {
-  if (!s.each) return [ALL];
+  if (!s.each || !s.follows) return [ALL];
   const c = setsOf(s);
   if (!rows.has(c)) rows.set(c, [ALL, ...c.profiles.map((p) => ({ id: p.id, name: p.name || p.apps[0] || 'An app', ids: p.apps, on: p.enabled }))]);
   return rows.get(c)!;

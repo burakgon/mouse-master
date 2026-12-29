@@ -11,6 +11,8 @@ export interface AgentState {
   permissions: Permissions;
   /** The app in front. */
   activeApp?: { bundleID: string; name: string } | null;
+  /** Linux: `false` where the desktop doesn't tell anybody which app is in front, such as GNOME on Wayland. */
+  followsApps?: boolean;
   /** Others that take the mouse over as well, such as Logi Options+ or Solaar. */
   conflicts: { id: string; name: string; pid?: number }[];
   /** What the system says about the direction of scrolling. Not there where nobody can know it. */
