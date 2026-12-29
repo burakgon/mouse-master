@@ -19,6 +19,10 @@ ZIP="$OUT/Mouse-Master.zip"
 
 fail() { echo "!! $*" >&2; exit 1; }
 
+# Without the extended attributes that macOS puts on everything it builds: they would become files
+# of their own, and break the signature for whoever unpacks with something else than the Finder.
+pack() { ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$APP" "$1"; }
+
 # build.sh signs with the newest Developer ID certificate in the keychain (or CODESIGN_IDENTITY).
 NOTARIZABLE=1 ARCHS=${ARCHS:-"arm64 x86_64"} scripts/build.sh
 
@@ -38,7 +42,7 @@ else
         AUTH=(--keychain-profile "${NOTARY_PROFILE:-macos-notary}")
     fi
     echo "==> Notarizing (a few minutes)"
-    ditto -c -k --keepParent "$APP" "$OUT/notarize.zip"
+    pack "$OUT/notarize.zip"
     xcrun notarytool submit "$OUT/notarize.zip" "${AUTH[@]}" --wait --timeout 45m \
         --output-format json > "$OUT/notary.json" || true
     field() { /usr/bin/plutil -extract "$1" raw -o - "$OUT/notary.json" 2>/dev/null || true; }
@@ -52,5 +56,5 @@ else
     spctl --assess --type execute --verbose=2 "$APP"
 fi
 
-ditto -c -k --keepParent "$APP" "$ZIP"
+pack "$ZIP"
 echo "==> $ZIP ($(du -h "$ZIP" | cut -f1))"
