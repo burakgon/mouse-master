@@ -5,13 +5,18 @@
 //! (`mouse-master --settle`): it unpacks its own service and starts that instead of the old one.
 //!
 //! Nothing that isn't signed with our key is ever put in place, wherever it comes from.
+//!
+//! The file at [`place`] is also what opens the window: without anything, or with `--show` and `settings`, `news` or
+//! the id of a mouse. If it is open already it comes to the front.
 
+#[cfg(feature = "fetch")]
 mod fetch;
 mod place;
 mod trouble;
 
+#[cfg(feature = "fetch")]
 pub use fetch::{Release, fetch, newest};
-pub use place::{note, place, put, put_in_place, take_over};
+pub use place::{data, note, place, put, put_in_place, take_over};
 pub use trouble::Trouble;
 
 /// The file of a release that is for this computer. Its signature is called the same, with `.sig`.

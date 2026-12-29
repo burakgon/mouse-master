@@ -9,13 +9,15 @@ use std::{
 
 use crate::Trouble;
 
+/// Where the user's programs keep what is theirs.
+pub fn data() -> Option<PathBuf> {
+    let chosen = env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    chosen.or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".local/share")))
+}
+
 /// The file writes down where it has settled in, since the service is unpacked from it and can't know.
 fn noted() -> Option<PathBuf> {
-    let data = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".local/share")))?;
-    Some(data.join("mouse-master/place"))
+    Some(data()?.join("mouse-master/place"))
 }
 
 /// The file that runs, if it may be replaced: nothing where somebody has moved it away or built it by hand.

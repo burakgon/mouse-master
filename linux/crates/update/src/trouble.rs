@@ -33,6 +33,7 @@ impl From<io::Error> for Trouble {
     }
 }
 
+#[cfg(feature = "fetch")]
 impl From<ureq::Error> for Trouble {
     fn from(e: ureq::Error) -> Self {
         Trouble(match e {

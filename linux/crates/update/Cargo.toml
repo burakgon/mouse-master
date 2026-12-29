@@ -9,11 +9,16 @@ authors.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+default = ["fetch"]
+# To look for a new version and to fetch it. The window only needs to know where the file is.
+fetch = ["dep:minisign-verify", "dep:serde", "dep:serde_json", "dep:ureq"]
+
 [dependencies]
-minisign-verify = "0.2"
-serde.workspace = true
-serde_json.workspace = true
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+minisign-verify = { version = "0.2", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 
 # Makes keys and signatures: for the tests and for whoever makes a release (examples/).
 [dev-dependencies]
