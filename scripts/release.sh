@@ -19,6 +19,8 @@ commit=$(git rev-parse HEAD)
 keys=${MOUSE_MASTER_KEYS:-$HOME/.config/mouse-master}
 out=$PWD/build/release
 file=Mouse-Master-x86_64.AppImage
+site=https://github.com/burakgon/mouse-master
+pictures=https://raw.githubusercontent.com/burakgon/mouse-master
 dry=0
 [[ "${1:-}" == --dry ]] && dry=1
 
@@ -41,7 +43,17 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out"
-printf '%s\n' "$notes" > "$out/notes.md"
+# Mouse Master 1.1 shows the first lines of this before it updates itself, so the picture comes last.
+cat > "$out/notes.md" <<EOF
+$notes
+
+### Download
+
+- **[For the Mac]($site/releases/download/$tag/Mouse-Master.zip)**: Apple silicon and Intel, macOS 14 or later. Signed and notarized.
+- **[For Linux]($site/releases/download/$tag/$file)**: one file for every distribution, on Wayland and X11.
+
+[![Mouse Master]($pictures/$tag/docs/pictures/mouse-master.webp)]($site)
+EOF
 
 say "Building Mouse Master $version for the Mac, and waiting for GitHub"
 mac/scripts/release.sh > "$out/mac.log" 2>&1 &
