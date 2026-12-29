@@ -196,7 +196,7 @@ final class WindowHost: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         case "pick":
             mac.pick(name == "app" ? .app : .file, over: window) { text($0) }
         case "save":
-            mac.save(request["text"] as? String ?? "", as: name, over: window) { problem in reply(problem.map(Self.no) ?? Self.ok) }
+            mac.save(request["text"] as? String ?? "", as: name, over: window) { saved, problem in reply(problem.map(Self.no) ?? ["ok": saved]) }
         case "open":
             mac.open(over: window) { content, problem in problem.map { reply(Self.no($0)) } ?? text(content) }
         case "record":

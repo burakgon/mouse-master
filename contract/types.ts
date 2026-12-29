@@ -311,7 +311,7 @@ export type HostRequest =
   | { cmd: 'pick'; name: 'app' | 'file' }
   /** The names in the Shortcuts app, as JSON in `text`: `string[]`. */
   | { cmd: 'shortcuts' }
-  /** `text` goes into a file that somebody chooses. `name`: what it is called at first. */
+  /** `text` goes into a file that somebody chooses. `name`: what it is called at first. Not `ok`, but no `error` either, if nobody has chosen one. */
   | { cmd: 'save'; name: string; text: string }
   /** What is in a file that somebody chooses, in `text`. */
   | { cmd: 'open' }

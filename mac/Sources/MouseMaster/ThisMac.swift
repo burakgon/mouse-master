@@ -90,17 +90,17 @@ final class ThisMac {
         }
     }
 
-    /// Answers with what went wrong, or nil.
-    func save(_ text: String, as name: String, over window: NSWindow, done: @escaping @MainActor (String?) -> Void) {
+    /// Answers whether it is written, and with what went wrong. Whoever has changed their mind gets neither.
+    func save(_ text: String, as name: String, over window: NSWindow, done: @escaping @MainActor (Bool, String?) -> Void) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
         panel.beginSheetModal(for: window) { answer in
-            guard answer == .OK, let url = panel.url else { return done(nil) }
+            guard answer == .OK, let url = panel.url else { return done(false, nil) }
             do {
                 try Data(text.utf8).write(to: url, options: .atomic)
-                done(nil)
+                done(true, nil)
             } catch {
-                done(error.localizedDescription)
+                done(false, error.localizedDescription)
             }
         }
     }
