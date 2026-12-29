@@ -255,18 +255,23 @@ impl Door {
     }
 }
 
+/// The session bus. The window can be reached there before anybody can see its name: a call that came in between would get
+/// lost.
+pub async fn bus(window: &WebviewWindow) -> zbus::Result<zbus::Connection> {
+    let door = Door { window: window.clone(), makes_room: AtomicBool::new(false) };
+    zbus::connection::Builder::session()?.serve_at(other::PATH, door)?.build().await
+}
+
 /// Whether this is the only window. If not, the other one comes to the front, and this one goes.
 pub async fn be_the_only_one(window: &WebviewWindow, bus: &zbus::Connection) -> bool {
     use zbus::fdo::{RequestNameFlags, RequestNameReply};
-    let _ =
-        bus.object_server().at(other::PATH, Door { window: window.clone(), makes_room: AtomicBool::new(false) }).await;
     match bus.request_name_with_flags(other::NAME, RequestNameFlags::DoNotQueue.into()).await {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => true,
         // Both have been started in the same moment.
         Ok(_) | Err(zbus::Error::NameTaken) => {
-            let _ = bus
-                .call_method(Some(other::NAME), other::PATH, Some(other::INTERFACE), "Show", &("", "", VERSION))
-                .await;
+            let with = ("", "", VERSION);
+            let shown = bus.call_method(Some(other::NAME), other::PATH, Some(other::INTERFACE), "Show", &with);
+            let _ = tokio::time::timeout(other::PATIENCE, shown).await;
             window.app_handle().exit(0);
             false
         }

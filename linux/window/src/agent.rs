@@ -11,7 +11,7 @@ use std::{
 use futures_util::{FutureExt, StreamExt, stream};
 use serde_json::{Value, json};
 use start::{
-    File, rules,
+    File, open, rules,
     settle::{self, Places},
 };
 use tauri::WebviewWindow;
@@ -51,7 +51,7 @@ impl Agent {
     }
 
     pub async fn begin(self: Arc<Self>) {
-        let bus = match Connection::session().await {
+        let bus = match window::bus(&self.window).await {
             Ok(bus) => bus,
             Err(e) => {
                 eprintln!("There is no session bus: {e}");
@@ -212,7 +212,7 @@ fn settle_in() {
     if settle::is_settled(&this, &places) {
         return;
     }
-    if let Err(e) = settle::settle(&this, &places, zbus::blocking::Connection::session().ok().as_ref()) {
+    if let Err(e) = settle::settle(&this, &places, open::bus().ok().as_ref()) {
         eprintln!("Mouse Master can't settle in: {e}");
     }
 }

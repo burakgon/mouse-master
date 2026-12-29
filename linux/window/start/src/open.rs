@@ -6,13 +6,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zbus::{blocking::Connection, names::BusName};
+use zbus::{
+    blocking::{Connection, connection::Builder},
+    names::BusName,
+};
 
 use crate::VERSION;
 
 pub const NAME: &str = "io.github.burakgon.MouseMaster.Window";
 pub const PATH: &str = "/io/github/burakgon/MouseMaster/Window";
 pub const INTERFACE: &str = "io.github.burakgon.MouseMaster.Window1";
+pub const PATIENCE: Duration = Duration::from_secs(3);
+
+/// Whoever is asked here answers at once. Nobody waits for ever for a call that got lost.
+pub fn bus() -> zbus::Result<Connection> {
+    Builder::session()?.method_timeout(PATIENCE).build()
+}
 
 /// Shows the window that is open. `false`: there is none, or it was an older one, which has made room.
 pub fn show(bus: &Connection, name: &str) -> bool {
