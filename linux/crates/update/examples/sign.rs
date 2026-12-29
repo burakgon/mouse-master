@@ -10,14 +10,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let key = minisign::SecretKeyBox::from_string(&env::var("MOUSE_MASTER_KEY")?)?;
     let key = key.into_secret_key(Some(env::var("MOUSE_MASTER_KEY_PASSWORD")?.trim().to_string()))?;
     let public = minisign::PublicKey::from_secret_key(&key)?;
+    // Only a signature that the app will take is worth something.
+    if minisign::PublicKeyBox::from_string(include_str!("../key.pub"))?.into_public_key()? != public {
+        return Err("This isn't the key that Mouse Master knows.".into());
+    }
     // It says for which version it is, which is checked along with the file.
     let comment = format!("Mouse Master {version}");
     let signed = minisign::sign(Some(&public), &key, Cursor::new(fs::read(&file)?), Some(&comment), None)?;
     fs::write(format!("{file}.sig"), signed.into_string())?;
-    // Only a signature that the app will take is worth something.
-    let ours = minisign::PublicKeyBox::from_string(include_str!("../key.pub"))?.into_public_key()?;
-    if ours != public {
-        return Err("This isn't the key that Mouse Master knows.".into());
-    }
     Ok(())
 }

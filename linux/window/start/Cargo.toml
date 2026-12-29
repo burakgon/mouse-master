@@ -1,0 +1,26 @@
+[package]
+name = "mouse-master-start"
+description = "Starts Mouse Master from its one file, settles it in and takes it away again"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+name = "start"
+
+# The first program that runs in the file, see packaging/appimage.sh.
+[[bin]]
+name = "AppRun"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+mouse-master-update = { path = "../../crates/update", default-features = false }
+rustix.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -2,12 +2,17 @@
 Type=Application
 Name=Mouse Master
 GenericName=Mouse Settings
-Comment=Customize buttons, gestures and scrolling of Logitech mice
+Comment=Say what every button of your mouse does
 Exec=mouse-master
 Icon=io.github.burakgon.MouseMaster
 Terminal=false
-Categories=Settings;HardwareSettings;Qt;
-Keywords=logitech;mouse;mx;master;gestures;buttons;dpi;smartshift;thumbwheel;receiver;bolt;unifying;
+Categories=Settings;HardwareSettings;
+Keywords=mouse;buttons;gestures;scroll;wheel;pointer;speed;dpi;shortcuts;logitech;
 StartupNotify=true
-StartupWMClass=mouse-master
+StartupWMClass=io.github.burakgon.MouseMaster
 SingleMainWindow=true
+Actions=settings;
+
+[Desktop Action settings]
+Name=Settings
+Exec=mouse-master --show settings

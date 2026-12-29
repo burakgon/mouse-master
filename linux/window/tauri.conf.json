@@ -1,0 +1,12 @@
+{
+  "productName": "Mouse Master",
+  "identifier": "io.github.burakgon.MouseMaster",
+  "build": { "frontendDist": "../../ui/dist" },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": false, "icon": ["../data/icons/256.png"] }
+}

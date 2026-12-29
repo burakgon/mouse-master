@@ -1,0 +1,21 @@
+[Unit]
+Description=Mouse Master
+Documentation=https://github.com/burakgon/mouse-master
+After=dbus.socket
+
+[Service]
+Type=dbus
+BusName=io.github.burakgon.MouseMaster.Daemon
+ExecStart=@service@
+Restart=on-failure
+RestartSec=2
+TimeoutStartSec=10
+# The mice, what presses keys, and the session bus are all it needs.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

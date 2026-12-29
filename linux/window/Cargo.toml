@@ -1,0 +1,54 @@
+# The window is a workspace of its own: what works behind it is built without any of this.
+[workspace]
+members = ["start"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/burakgon/mouse-master"
+authors = ["Burak Goncu"]
+
+[workspace.dependencies]
+mouse-master-start = { path = "start" }
+rustix = { version = "1", features = ["fs", "param", "process", "time"] }
+serde_json = "1"
+zbus = { version = "5", default-features = false, features = ["blocking-api", "tokio"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 16
+panic = "abort"
+strip = true
+
+[package]
+name = "mouse-master-window"
+description = "The window of Mouse Master on Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "mouse-master"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8", default-features = false }
+
+[dependencies]
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false }
+gdkwayland-sys = "0.19"
+gtk = { version = "0.19", features = ["v3_24"] }
+mouse-master-start.workspace = true
+rustix.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+tauri = { version = "2.13", default-features = false, features = ["custom-protocol", "wry", "x11"] }
+tokio = { version = "1", default-features = false, features = ["sync", "time"] }
+webkit2gtk = { version = "3", features = ["v2_40"] }
+zbus.workspace = true
