@@ -1,5 +1,5 @@
 // The picture: a desk in the dark, a lamp that the hand moves, and a mouse of glass between the two.
-import { BLIND, calm, FILM, film, run } from '../kit/clock';
+import { BLIND, calm, FILM, film, LIGHT, run } from '../kit/clock';
 import { clamp, smooth, Spring, type Feel } from '../kit/spring';
 import { nobody, program, type GL, type Program, net } from './gl';
 import type { Shape } from './shape';
@@ -256,7 +256,7 @@ export class Glass {
     const [now, was] = [performance.now(), this.at];
     this.at = now;
     // The first one after a rest says nothing.
-    if (FILM || this.blind || this.asleep || now - was > 900) return;
+    if (FILM || LIGHT || this.blind || this.asleep || now - was > 900) return;
     const dt = (now - was) / 1000;
     this.late = clamp(this.late + (dt > 1 / 42 ? Math.min(8, dt * 42) : -0.6), 0, 40);
     if (this.late < 40) return;
@@ -539,7 +539,7 @@ export class Glass {
         }
         return ms;
       };
-      if (!FILM && (await takes()) > 40) {
+      if (!FILM && !LIGHT && (await takes()) > 40) {
         this.fine = 0.6;
         this.resize(this.w, this.h), this.boarded();
         if ((await takes()) > 1000 / 12) (this.blind = true), this.dims();

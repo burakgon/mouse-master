@@ -6,6 +6,8 @@ const asks = new URLSearchParams(location.search);
 export const FILM = asks.has('film');
 /** Nothing is drawn (`?blind`): for tests on computers that have nothing to draw with. */
 export const BLIND = asks.has('blind');
+/** There is light however long it takes (`?light`): somebody wants it so. */
+export const LIGHT = asks.has('light');
 const less = matchMedia('(prefers-reduced-motion: reduce)');
 /** Whoever asks for less motion gets light that fades, and everything else is where it belongs at once. */
 export const calm = () => less.matches;

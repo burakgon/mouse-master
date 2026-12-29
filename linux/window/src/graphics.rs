@@ -24,14 +24,19 @@ pub unsafe fn draw_well() {
     }
 }
 
-/// Whether anything draws here but the processor. If not the page goes without its light, which would take many seconds to
-/// get ready and all of the computer to move. `MOUSE_MASTER_LIGHT`, 1 or 0, decides that by hand.
-pub fn has_a_card() -> bool {
+/// The page, and what it is told about the light. Where nothing draws but the processor it goes without: that would take
+/// many seconds to get ready and all of the computer to move. Elsewhere it sees for itself whether it is quick enough.
+/// `MOUSE_MASTER_LIGHT`, 1 or 0, decides that by hand.
+pub fn page() -> &'static str {
     match env::var("MOUSE_MASTER_LIGHT").as_deref() {
-        Ok("1") => return true,
-        Ok("0") => return false,
-        _ => {}
+        Ok("1") => "index.html?light",
+        Ok("0") => "index.html?blind",
+        _ if has_a_card() => "index.html",
+        _ => "index.html?blind",
     }
+}
+
+fn has_a_card() -> bool {
     let mut devices = fs::read_dir("/dev/dri").into_iter().flatten().flatten();
     devices.any(|d| d.file_name().to_string_lossy().starts_with("renderD")) || Path::new("/dev/nvidiactl").exists()
 }

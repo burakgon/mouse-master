@@ -18,7 +18,7 @@ use tauri::{
 };
 
 use crate::{
-    graphics::{has_a_card, on_wayland, webkit},
+    graphics::{on_wayland, page, webkit},
     title,
 };
 
@@ -31,8 +31,7 @@ static SHOW: Mutex<Option<String>> = Mutex::new(None);
 pub fn open(app: &AppHandle, show: Option<String>) -> tauri::Result<WebviewWindow> {
     *SHOW.lock().unwrap() = show;
     let (size, maximized) = last_time();
-    let page = if has_a_card() { "index.html" } else { "index.html?blind" };
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(page.into()))
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(page().into()))
         .title("Mouse Master")
         .inner_size(size.width, size.height)
         .min_inner_size(640.0, 600.0)
