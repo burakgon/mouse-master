@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Every desktop gives it the colour of its panel: KDE by this style, the others by its name. -->
+  <style id="current-color-scheme" type="text/css">.ColorScheme-Text { color: #dedede; }</style>
+  <path class="ColorScheme-Text" fill="currentColor" fill-rule="evenodd" d="M8 1a4.25 4.25 0 0 1 4.25 4.25v5.5a4.25 4.25 0 0 1-8.5 0v-5.5A4.25 4.25 0 0 1 8 1ZM8 2.2A3.05 3.05 0 0 0 4.95 5.25v5.5a3.05 3.05 0 0 0 6.1 0v-5.5A3.05 3.05 0 0 0 8 2.2ZM8 3.7a.6.6 0 0 1 .6.6v1.6a.6.6 0 0 1-1.2 0V4.3a.6.6 0 0 1 .6-.6Z"/>
+</svg>

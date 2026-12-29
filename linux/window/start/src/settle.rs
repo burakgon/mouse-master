@@ -66,16 +66,36 @@ impl Places {
     fn entry(&self) -> PathBuf {
         self.data.join(format!("applications/{ID}.desktop"))
     }
-    fn icons(&self) -> [(PathBuf, &'static [u8]); 9] {
+    fn icons(&self) -> [(PathBuf, &'static [u8]); 11] {
+        let place = |size: &str, name: &str| self.data.join(format!("icons/hicolor/{size}/apps/{ID}{name}"));
         macro_rules! icon {
             ($size:literal) => {
                 (
-                    self.data.join(format!("icons/hicolor/{0}x{0}/apps/{ID}.png", $size)),
+                    place(concat!($size, "x", $size), ".png"),
                     include_bytes!(concat!("../../../data/icons/", $size, ".png")).as_slice(),
                 )
             };
+            // Those of the tray, which the desktop draws in the colour of its panel.
+            ($size:literal, $name:literal) => {
+                (
+                    place($size, concat!("-", $name, ".svg")),
+                    include_bytes!(concat!("../../../data/icons/", $name, ".svg")).as_slice(),
+                )
+            };
         }
-        [icon!(16), icon!(22), icon!(24), icon!(32), icon!(48), icon!(64), icon!(128), icon!(256), icon!(512)]
+        [
+            icon!(16),
+            icon!(22),
+            icon!(24),
+            icon!(32),
+            icon!(48),
+            icon!(64),
+            icon!(128),
+            icon!(256),
+            icon!(512),
+            icon!("symbolic", "symbolic"),
+            icon!("symbolic", "paused-symbolic"),
+        ]
     }
     /// The one of 0.1.0. It would be taken wherever none of the others has the right size.
     fn icon_before(&self) -> PathBuf {

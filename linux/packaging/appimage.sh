@@ -59,6 +59,24 @@ cc -shared -nostdlib -Wl,-soname,libGLESv2.so.2 -Wl,--no-as-needed -o "$lib/libG
 sed -i "s|/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1|././/lib/x86_64-linux-gnu/webkit2gtk-4.1|g" "$lib/libwebkit2gtk-4.1.so.0"
 pkg-config --modversion webkit2gtk-4.1 >"$app/usr/share/mouse-master/webkit"
 
+# WebKit knows every language and every alphabet of old from ICU, 29 MB of them. The page is in English and in UTF-8: that,
+# the times of the world, and how words and lines are broken is what stays.
+icu=$(basename "$lib"/libicudata.so.*)
+data=icudt${icu##*.}
+(
+  cd "$work"
+  objcopy -O binary --only-section=.rodata "$lib/$icu" "${data}l.dat"
+  icupkg -l "${data}l.dat" |
+    grep -E '^((curr|lang|region|unit|zone|rbnf|translit|coll)/)?[a-z]{2,3}(_[A-Za-z0-9_]*)?\.res$|\.(cnv|spp|cfu)$|^unames\.icu$' |
+    grep -vE '^([a-z]+/)?en(_US|_001)?\.res$' >others.txt
+  # What is in it is found by the name that the file has when it is written.
+  mkdir less
+  icupkg -r others.txt "${data}l.dat" "less/${data}l.dat"
+  printf '.section .rodata\n.balign 16\n.globl %s_dat\n.type %s_dat, @object\n%s_dat: .incbin "less/%sl.dat"\n.size %s_dat, . - %s_dat\n' \
+    "$data" "$data" "$data" "$data" "$data" "$data" >data.s
+  cc -shared -nostdlib -Wl,-soname,"$icu" -o "$lib/$icu" data.s
+)
+
 # What GTK looks for in fixed places, if it is the one from here.
 cp "$system"/gtk-3.0/3.0.0/immodules/im-{wayland,xim}.so "$lib/"
 "$system"/libgtk-3-0/gtk-query-immodules-3.0 "$lib"/im-{wayland,xim}.so | sed "s|$lib/||" >"$app/usr/share/mouse-master/immodules.cache"
@@ -88,7 +106,7 @@ if [[ ! -e "$runtime" ]]; then
   curl -fsSL --retry 5 --retry-all-errors -o "$runtime" "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME/runtime-x86_64"
 fi
 echo "$RUNTIME_SHA256  $runtime" | sha256sum --check --quiet
-mksquashfs "$app" "$work/files" -root-owned -noappend -no-progress -quiet -no-xattrs -comp zstd -Xcompression-level "${LEVEL:-19}" -b "${BLOCK:-256K}"
+mksquashfs "$app" "$work/files" -root-owned -noappend -no-progress -quiet -no-xattrs -comp zstd -Xcompression-level "${LEVEL:-19}" -b "${BLOCK:-1M}"
 cat "$runtime" "$work/files" >"$image.new"
 chmod 755 "$image.new"
 mv "$image.new" "$image"
