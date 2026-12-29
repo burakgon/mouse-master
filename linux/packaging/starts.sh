@@ -38,6 +38,7 @@ windows() { xwininfo -root -tree | grep "\"Mouse Master\": (\"$id\"" | grep -vc 
 is_open() { [[ $(windows) == 1 ]]; }
 is_closed() { [[ $(windows) == 0 ]]; }
 page_is_there() { grep -q "The page is there" /tmp/log; }
+is_let_go() { ! grep -q '/\.mount_' /proc/mounts; }
 # How much of the page is bright, in thousandths. It is dark, so where nothing is drawn this is 0.
 bright() {
   import -window root /tmp/picture.png
@@ -162,6 +163,7 @@ inside() {
   within 5 is_closed || fail "The window is still open"
   service is-active >/dev/null && fail "The service still runs"
   rm "$file"
+  within 5 is_let_go || fail "The file stays mounted: $(grep '/\.mount_' /proc/mounts)"
   things >/tmp/after
   local left
   left=$(comm -13 /tmp/before /tmp/after | grep -v '^\./\.config/mouse-master' || true)

@@ -99,7 +99,8 @@ pub fn has_systemd() -> bool {
 fn apart(file: &Path, how: &[&str], what: &str) -> Command {
     let mut command = if has_systemd() {
         let mut command = Command::new("systemd-run");
-        command.args(["--user", "--collect", "--quiet"]).args(how).arg("--").arg(file);
+        // When it has ended, another process takes the file down again. Killed with the rest it would stay mounted.
+        command.args(["--user", "--collect", "--quiet", "--property=KillMode=process"]).args(how).arg("--").arg(file);
         command
     } else {
         let mut command = Command::new(file);
