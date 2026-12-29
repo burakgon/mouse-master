@@ -44,6 +44,8 @@ if [[ -z "${CODESIGN_IDENTITY:-}" ]]; then
     fi
 fi
 
+fail() { echo "!! $*" >&2; exit 1; }
+
 echo "==> Building $NAME $VERSION for $ARCHS"
 mkdir -p build
 
@@ -55,6 +57,7 @@ interface() {
     cd "$ui"
     [[ node_modules/.package-lock.json -nt package-lock.json ]] || npm ci --no-audit --no-fund --loglevel=error
     npx vite build --outDir "$out" --emptyOutDir --logLevel warn
+    [[ -f "$out/index.html" ]] || fail "vite is done, but there is no index.html in mac/build/ui"
 }
 
 # Both architectures at the same time: each has a build folder of its own.
@@ -62,14 +65,20 @@ program() {
     local arch=$1 folder=.build
     [[ $arch == "$(uname -m)" ]] || folder=.build/$arch
     swift build -c release --arch "$arch" --scratch-path "$folder" --quiet
-    # Where it is, without asking SwiftPM once more.
-    ln -sfn "../$folder/$arch-apple-macosx/release" "build/$arch"
+    # SwiftPM puts this link there, wherever the version of it at hand keeps what it has made.
+    for name in MouseMaster mmctl; do
+        [[ "$(lipo -archs "$folder/release/$name" 2>/dev/null)" == "$arch" ]] \
+            || fail "swift build is done, but there is no $name for $arch in mac/$folder/release"
+    done
+    ln -sfn "../$folder/release" "build/$arch"
 }
 
 JOBS=()
 interface & JOBS+=($!)
 for a in $ARCHS; do program "$a" & JOBS+=($!); done
-for job in "${JOBS[@]}"; do wait "$job"; done
+FAILED=0
+for job in "${JOBS[@]}"; do wait "$job" || FAILED=1; done
+[[ $FAILED == 0 ]] || fail "Not built"
 
 APP="build/$NAME.app"
 rm -rf "$APP"
