@@ -10,7 +10,7 @@ use std::{env, fs, path::PathBuf};
 
 /// What the desktop knows Mouse Master by.
 pub const ID: &str = "io.github.burakgon.MouseMaster";
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use mouse_master_update::VERSION;
 
 /// For what is only needed as long as somebody is logged in.
 pub fn while_it_runs() -> PathBuf {

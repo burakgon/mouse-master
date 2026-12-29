@@ -106,7 +106,7 @@ if [[ ! -e "$runtime" ]]; then
   curl -fsSL --retry 5 --retry-all-errors -o "$runtime" "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME/runtime-x86_64"
 fi
 echo "$RUNTIME_SHA256  $runtime" | sha256sum --check --quiet
-mksquashfs "$app" "$work/files" -root-owned -noappend -no-progress -quiet -no-xattrs -comp zstd -Xcompression-level "${LEVEL:-19}" -b "${BLOCK:-1M}"
+mksquashfs "$app" "$work/files" -root-owned -noappend -no-progress -quiet -no-xattrs -comp zstd -Xcompression-level "${LEVEL:-19}" -b "${BLOCK:-256K}"
 cat "$runtime" "$work/files" >"$image.new"
 chmod 755 "$image.new"
 mv "$image.new" "$image"

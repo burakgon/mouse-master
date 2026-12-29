@@ -19,5 +19,7 @@ pub use fetch::{Release, fetch, newest};
 pub use place::{data, note, place, put, put_in_place, take_over};
 pub use trouble::Trouble;
 
+/// This version. It stands in one place for the Mac and for Linux, at the root.
+pub const VERSION: &str = include_str!("../../../../VERSION").trim_ascii();
 /// The file of a release that is for this computer. Its signature is called the same, with `.sig`.
 pub const FILE: &str = "Mouse-Master-x86_64.AppImage";

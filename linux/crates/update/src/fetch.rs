@@ -5,7 +5,7 @@ use std::{env, io::Read, time::Duration};
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 
-use crate::{FILE, Trouble};
+use crate::{FILE, Trouble, VERSION};
 
 const NEWEST: &str = "https://api.github.com/repos/burakgon/mouse-master/releases/latest";
 /// Names something else that answers like GitHub does, for tests. What it offers still has to be signed by us.
@@ -85,7 +85,7 @@ fn parts(version: &str) -> (u64, u64, u64) {
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
-        .user_agent(concat!("MouseMaster/", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("MouseMaster/{VERSION}"))
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .build()
