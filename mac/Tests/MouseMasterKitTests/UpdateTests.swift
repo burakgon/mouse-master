@@ -63,6 +63,25 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(r.archive?.name, "Mouse-Master.zip")
     }
 
+    /// Both systems share a release since 2.0. The packages for Linux must not be zips, or 1.1
+    /// wouldn't know which one is the app.
+    func testFindsTheAppAmongThePackagesForLinux() throws {
+        let r = try release("""
+        {"tag_name": "v2.0.0", "html_url": "https://example.com/r",
+         "assets": [{"name": "Mouse-Master-x86_64.AppImage", "size": 9, "browser_download_url": "https://example.com/x"},
+                    {"name": "Mouse-Master-x86_64.AppImage.sig", "size": 1, "browser_download_url": "https://example.com/s"},
+                    {"name": "Mouse-Master.zip", "size": 3, "browser_download_url": "https://example.com/m.zip"},
+                    {"name": "Mouse-Master.zip.sha256", "size": 1, "browser_download_url": "https://example.com/m.sha256"}]}
+        """)
+        XCTAssertEqual(r.archive?.name, "Mouse-Master.zip")
+    }
+
+    func testTakesOverOnlyWhenNobodyWouldNotice() {
+        XCTAssertTrue(UpdateMoment.isGood(buttonHeld: false, resting: 20))
+        XCTAssertFalse(UpdateMoment.isGood(buttonHeld: true, resting: 20))
+        XCTAssertFalse(UpdateMoment.isGood(buttonHeld: false, resting: 1))
+    }
+
     func testNoArchiveWhenTheZipIsAmbiguousOrMissing() throws {
         let two = try release("""
         {"tag_name": "v2.0.0", "html_url": "https://example.com/r",

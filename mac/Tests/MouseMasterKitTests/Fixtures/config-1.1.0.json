@@ -1,0 +1,278 @@
+{
+  "devices" : {
+    "b025-0BADF00D" : {
+      "bindings" : {
+        "buttons" : {
+
+        },
+        "thumbwheel" : {
+          "speed" : 2,
+          "type" : "scroll"
+        }
+      },
+      "name" : "MX Anywhere 3",
+      "profiles" : [
+
+      ],
+      "settings" : {
+        "dpiPresets" : [
+
+        ]
+      }
+    },
+    "b034-00C0FFEE" : {
+      "bindings" : {
+        "buttons" : {
+          "a" : {
+            "text" : "two\nlines",
+            "type" : "text"
+          },
+          "b" : {
+            "dpi" : 800,
+            "type" : "set-dpi"
+          },
+          "back" : {
+            "id" : "back",
+            "type" : "builtin"
+          },
+          "c" : {
+            "dpi" : 400,
+            "type" : "shift-dpi"
+          },
+          "cid-00d7" : {
+            "click" : {
+              "id" : "mission-control",
+              "type" : "builtin"
+            },
+            "down" : {
+              "id" : "app-expose",
+              "type" : "builtin"
+            },
+            "left" : {
+              "id" : "space-left",
+              "type" : "builtin"
+            },
+            "mode" : "zoom",
+            "panInvert" : false,
+            "panSpeed" : 1,
+            "repeatHorizontal" : false,
+            "repeatVertical" : false,
+            "right" : {
+              "id" : "space-right",
+              "type" : "builtin"
+            },
+            "thresholdMM" : 7,
+            "trigger" : "move",
+            "type" : "gestures",
+            "up" : {
+              "id" : "mission-control",
+              "type" : "builtin"
+            },
+            "zoomSpeed" : 2
+          },
+          "d" : {
+            "host" : 2,
+            "type" : "switch-host"
+          },
+          "e" : {
+            "type" : "none"
+          },
+          "f" : {
+            "type" : "default"
+          },
+          "forward" : {
+            "button" : "forward",
+            "type" : "mouse"
+          },
+          "g" : {
+            "modifiers" : [
+              "fn",
+              "control",
+              "option",
+              "shift",
+              "command"
+            ],
+            "type" : "keys"
+          },
+          "gesture" : {
+            "click" : {
+              "type" : "default"
+            },
+            "down" : {
+              "display" : "⌘W",
+              "keyCode" : 13,
+              "modifiers" : [
+                "command"
+              ],
+              "type" : "keys"
+            },
+            "left" : {
+              "name" : "Desk",
+              "type" : "shortcut"
+            },
+            "mode" : "directional",
+            "panInvert" : false,
+            "panSpeed" : 1,
+            "repeatHorizontal" : true,
+            "repeatVertical" : true,
+            "right" : {
+              "target" : "com.apple.Safari",
+              "type" : "open"
+            },
+            "thresholdMM" : 9,
+            "trigger" : "release",
+            "type" : "gestures",
+            "up" : {
+              "id" : "mission-control",
+              "type" : "builtin"
+            },
+            "zoomSpeed" : 1
+          },
+          "haptic-panel" : {
+            "command" : "open ~",
+            "type" : "command"
+          },
+          "middle" : {
+            "steps" : [
+              {
+                "keyCode" : 8,
+                "modifiers" : [
+                  "shift",
+                  "command"
+                ],
+                "step" : "keys"
+              },
+              {
+                "id" : "copy",
+                "step" : "builtin"
+              },
+              {
+                "button" : "middle",
+                "step" : "click"
+              },
+              {
+                "ms" : 120,
+                "step" : "delay"
+              },
+              {
+                "command" : "say hi",
+                "step" : "command"
+              },
+              {
+                "step" : "text",
+                "text" : "Merhaba – ş"
+              }
+            ],
+            "type" : "macro"
+          },
+          "mode-shift" : {
+            "click" : {
+              "id" : "mission-control",
+              "type" : "builtin"
+            },
+            "down" : {
+              "id" : "app-expose",
+              "type" : "builtin"
+            },
+            "left" : {
+              "id" : "space-left",
+              "type" : "builtin"
+            },
+            "mode" : "pan",
+            "panInvert" : true,
+            "panSpeed" : 1.5,
+            "repeatHorizontal" : false,
+            "repeatVertical" : false,
+            "right" : {
+              "id" : "space-right",
+              "type" : "builtin"
+            },
+            "thresholdMM" : 7,
+            "trigger" : "move",
+            "type" : "gestures",
+            "up" : {
+              "id" : "mission-control",
+              "type" : "builtin"
+            },
+            "zoomSpeed" : 1
+          },
+          "other" : {
+            "target" : "/Applications",
+            "type" : "open"
+          }
+        },
+        "thumbwheel" : {
+          "left" : {
+            "id" : "volume-down",
+            "type" : "builtin"
+          },
+          "right" : {
+            "id" : "volume-up",
+            "type" : "builtin"
+          },
+          "stepDegrees" : 15,
+          "type" : "actions"
+        },
+        "thumbwheelTap" : {
+          "id" : "play-pause",
+          "type" : "builtin"
+        }
+      },
+      "name" : "MX Master 3S",
+      "profiles" : [
+        {
+          "apps" : [
+            "com.apple.Safari",
+            "com.google.Chrome"
+          ],
+          "bindings" : {
+            "buttons" : {
+              "back" : {
+                "id" : "undo",
+                "type" : "builtin"
+              }
+            },
+            "thumbwheel" : {
+              "speed" : 1.5,
+              "type" : "zoom"
+            }
+          },
+          "dpi" : 600,
+          "enabled" : false,
+          "id" : "7B0E0B52-3C5C-4F0B-9C55-1F8E4B0A6C11",
+          "name" : "Browsers"
+        }
+      ],
+      "settings" : {
+        "dpi" : 1600,
+        "dpiPresets" : [
+          800,
+          1600,
+          3200
+        ],
+        "haptics" : true,
+        "hapticsLevel" : 60,
+        "scrollAcceleration" : 0.5,
+        "scrollDirection" : "standard",
+        "scrollSpeed" : 1.4,
+        "smartShift" : true,
+        "smartShiftThreshold" : 14,
+        "smartShiftTorque" : 70,
+        "smoothScroll" : true,
+        "thumbwheelInvert" : true,
+        "wheelMode" : "ratchet"
+      }
+    }
+  },
+  "general" : {
+    "appProfiles" : true,
+    "checkForUpdates" : false,
+    "lowBatteryPercent" : 20,
+    "notifications" : false,
+    "osd" : false,
+    "paused" : false,
+    "showBatteryInMenuBar" : false,
+    "showMenuBarIcon" : true
+  },
+  "version" : 1
+}

@@ -224,7 +224,7 @@ final class ConfigTests: XCTestCase {
         dev.settings.dpi = 1600
         dev.settings.smoothScroll = true
         dev.settings.scrollDirection = .standard
-        dev.bindings.buttons["gesture"] = .gestures(GesturePresets.all[0].set)
+        dev.bindings.buttons["gesture"] = .gestures(GestureSet())
         dev.bindings.buttons["back"] = .keys(KeyCombo(keyCode: KeyCode.leftBracket, modifiers: .command))
         dev.bindings.buttons["forward"] = .macro([.keys(KeyCombo(keyCode: KeyCode.c, modifiers: .command)), .delay(50), .text("hi")])
         dev.bindings.thumbwheel = .actions(left: .builtin("volume-down"), right: .builtin("volume-up"), stepDegrees: 15)

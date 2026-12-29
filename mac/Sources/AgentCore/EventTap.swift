@@ -211,7 +211,8 @@ enum Registry {
     private static let copyHIDEvent = function("CGEventCopyIOHIDEvent", CopyHIDEvent.self)
     private static let getSender = function("IOHIDEventGetSenderID", GetSender.self)
 
-    private static func function<T>(_ name: String, _ type: T.Type) -> T? {
+    /// A function of the system that isn't in its headers.
+    static func function<T>(_ name: String, _ type: T.Type) -> T? {
         dlsym(UnsafeMutableRawPointer(bitPattern: -2), name).map { unsafeBitCast($0, to: type) } // RTLD_DEFAULT
     }
 

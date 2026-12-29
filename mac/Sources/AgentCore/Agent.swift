@@ -1,7 +1,7 @@
 import AppKit
 import HIDPP
 import MouseMasterKit
-import UserNotifications
+@preconcurrency import UserNotifications
 
 /// Ties everything together: settings, mice, actions, the menu bar and the window.
 @MainActor

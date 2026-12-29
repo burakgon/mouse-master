@@ -242,7 +242,7 @@ final class PermissionWatcher {
 
 @MainActor
 final class ConflictWatcher {
-    static let known: [String: String] = [
+    nonisolated static let known: [String: String] = [
         "com.naotanhaocan.BetterMouse": "BetterMouse",
         "com.logi.optionsplus": "Logi Options+",
         "com.logi.cp-dev-mgr": "Logi Options+",
@@ -276,7 +276,7 @@ final class ConflictWatcher {
         }
     }
 
-    static func matches(_ bundleID: String) -> Bool {
+    private nonisolated static func matches(_ bundleID: String) -> Bool {
         known[bundleID] != nil || bundleID.lowercased().contains("logioptionsplus")
     }
 

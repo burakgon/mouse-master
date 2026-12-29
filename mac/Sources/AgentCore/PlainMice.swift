@@ -262,8 +262,11 @@ private extension PointerFacts {
 /// `PointerResolution`). It lasts until the mouse is unplugged, so whoever quits sets it back.
 @MainActor
 private final class PointerSpeeds {
+    private typealias CreateClient = @convention(c) (CFAllocator?) -> Unmanaged<IOHIDEventSystemClient>?
     private static let resolution = "HIDPointerResolution" as CFString
-    private lazy var client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+    /// The simple kind of client, which is the public one, isn't let near the resolution.
+    private lazy var client = Registry.function("IOHIDEventSystemClientCreate", CreateClient.self)?(kCFAllocatorDefault)?.takeRetainedValue()
+        ?? IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
     /// What was written down for a service before: nothing, for most of them.
     private var before: [UInt64: (service: IOHIDServiceClient, own: Int?)] = [:]
 

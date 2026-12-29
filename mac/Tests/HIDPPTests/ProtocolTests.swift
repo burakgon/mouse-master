@@ -121,4 +121,36 @@ final class FeatureTests: XCTestCase {
         XCTAssertTrue(s.long)
         XCTAssertFalse(s.short)
     }
+
+    func testButtonsOfAMouse() {
+        /// An ordinary mouse: so many buttons, what is missing to a byte, and then x, y and the wheel.
+        func mouse(_ buttons: UInt8, _ missing: UInt8) -> [UInt8] {
+            [0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x09, 0x01, 0xA1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, buttons, 0x15, 0x00, 0x25, 0x01,
+             0x95, buttons, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, missing, 0x81, 0x01,
+             0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06, 0xC0, 0xC0]
+        }
+        XCTAssertEqual(ReportDescriptor.buttons(mouse(3, 5)), 3)
+        XCTAssertEqual(ReportDescriptor.buttons(mouse(5, 3)), 5)
+        XCTAssertEqual(ReportDescriptor.buttons(mouse(16, 0)), 16)
+        XCTAssertEqual(ReportDescriptor.buttons([0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0xC0]), 0)
+        XCTAssertEqual(ReportDescriptor.buttons([0x05]), 0, "cut off")
+    }
+
+    func testHapticWaveforms() throws {
+        XCTAssertEqual(HapticWaveform.names(in: 0), [])
+        XCTAssertEqual(HapticWaveform.names(in: 0b1000_0000_0000_0010), ["damp"], "15 means nothing")
+        XCTAssertEqual(HapticWaveform.number("whisper"), 0x1B)
+        XCTAssertNil(HapticWaveform.number("thunder"))
+        // The mouse in the example of the contract has them all.
+        struct Example: Decodable {
+            struct Device: Decodable {
+                struct Capabilities: Decodable { let waveforms: [String]? }
+                let capabilities: Capabilities
+            }
+            let devices: [Device]
+        }
+        let root = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        let example = try JSONDecoder().decode(Example.self, from: Data(contentsOf: root.appendingPathComponent("contract/examples/mac.json")))
+        XCTAssertEqual(example.devices.first?.capabilities.waveforms, HapticWaveform.names(in: .max))
+    }
 }
