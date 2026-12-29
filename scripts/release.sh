@@ -98,7 +98,7 @@ else
     make_all
 fi
 
-# Mouse Master 1.1 shows the first lines of this before it updates itself, so the picture comes last.
+# Mouse Master 1.1 shows the first ten lines of this and asks whether to update, so the picture and the links come last.
 cat > "$out/notes.md" <<EOF
 $notes
 
@@ -106,6 +106,8 @@ $notes
 
 - **[For the Mac]($site/releases/download/$tag/Mouse-Master.zip)**: Apple silicon and Intel, macOS 14 or later. Signed and notarized.
 - **[For Linux]($site/releases/download/$tag/$file)**: one file for every distribution, on Wayland and X11.
+
+What was new before is in the [changelog]($site/blob/$tag/CHANGELOG.md).
 
 [![Mouse Master]($pictures/$tag/docs/pictures/mouse-master.webp)]($site)
 EOF

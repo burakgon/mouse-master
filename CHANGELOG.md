@@ -3,11 +3,19 @@
 Mouse Master for Mac and Linux. The app shows the same under *Settings › What is new*, and so does the page of each
 [release](https://github.com/burakgon/mouse-master/releases).
 
-## 2.0.1
+## [2.0.1] - 2026-12-30
+
+Mouse Master 2 is one app for the Mac and for Linux, for every mouse there is, with a window that is made of light and glass. This version mends a few small things in it.
+
+- New versions are found even where many people share one connection, and GitHub doesn't want to be asked again.
+- *Save all setups* says that something is saved only if it is.
 
 ### On Linux
 
 - The symbol in the tray is there after every login. It could stay away if the panel came up in the very same moment.
+- A link in the window opens your browser with the libraries of your system. Some systems gave it a few of ours.
+- *Save all setups* begins in your home folder where the desktop has no dialog of its own for files.
+- Apps whose icon is an SVG have it on every desktop.
 
 ## [2.0.0] - 2026-12-30
 
