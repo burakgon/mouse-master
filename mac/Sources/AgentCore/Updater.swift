@@ -77,7 +77,7 @@ final class Updater {
 
     /// Looks for a newer release. Answers with what went wrong, or nil.
     private func look() async -> String? {
-        guard isAvailable, let repository = Self.repository else { return "This copy of Mouse Master can’t update itself." }
+        guard isAvailable, let repository = Self.repository else { return "This copy of Mouse Master can’t update itself" }
         guard status.phase == .idle || status.phase == .ready else { return nil }
         change { $0.phase = .checking }
         do {
@@ -348,8 +348,8 @@ final class Updater {
     nonisolated static func describe(_ error: Error) -> String {
         switch error {
         case let e as UpdateError: return e.text
-        case let e as URLError where e.code == .notConnectedToInternet: return "You are offline."
-        case is DecodingError: return "GitHub sent an answer that Mouse Master cannot read."
+        case let e as URLError where e.code == .notConnectedToInternet: return "You are offline"
+        case is DecodingError: return "GitHub sent an answer that Mouse Master can’t read"
         default: return error.localizedDescription
         }
     }
@@ -376,8 +376,8 @@ enum UpdateError: Error {
     var text: String {
         switch self {
         case .message(let m): return m
-        case .http(403), .http(429): return "GitHub answers too many requests from here at the moment. Try again later."
-        case .http(let code): return "GitHub answered with an error (\(code))."
+        case .http(403), .http(429): return "GitHub is too busy to answer. Try again later"
+        case .http(let code): return "GitHub answered with an error (\(code))"
         }
     }
 }

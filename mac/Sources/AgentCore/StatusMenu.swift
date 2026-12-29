@@ -77,7 +77,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
 
         if isLocked {
-            _ = add("macOS Asks You First…", #selector(openWindow))
+            _ = add("macOS asks you first", #selector(openWindow))
             menu.addItem(.separator())
         }
         for s in mice {
@@ -88,7 +88,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 i.badge = NSMenuItemBadge(string: "\(percent)%\(s.battery?.charging == true ? " ⚡︎" : "")")
             }
         }
-        if mice.isEmpty { _ = add("Nobody Is Home") }
+        if mice.isEmpty { _ = add("No mouse here") }
         menu.addItem(.separator())
 
         _ = add("Open Mouse Master", #selector(openWindow), "o")
@@ -103,14 +103,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let update = agent.updater.status
         let name = "Mouse Master \(update.latestVersion ?? "")".trimmingCharacters(in: .whitespaces)
         switch update.phase {
-        case .ready: _ = add("Restart into \(name)", #selector(install), "")
-        case .downloading: _ = add("\(name) Is on Its Way, \(Int(update.progress * 100))%", nil, "")
-        case .installing: _ = add("\(name) Takes Over…", nil, "")
+        case .ready: _ = add("Restart: \(name) is here", #selector(install), "")
+        case .downloading: _ = add("\(name) is on its way, \(Int(update.progress * 100))%", nil, "")
+        case .installing: _ = add("\(name) takes over…", nil, "")
         case .idle, .checking:
             if update.available {
                 _ = add("Get \(name)", #selector(install), "")
             } else if agent.memory.now.news != nil {
-                _ = add("What Is New in \(agent.version)", #selector(openNews), "")
+                _ = add("What is new in \(agent.version)", #selector(openNews), "")
             }
         }
     }

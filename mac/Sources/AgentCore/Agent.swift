@@ -494,6 +494,7 @@ final class Agent: Answering {
         config.createsNewApplicationInstance = true
         config.arguments = ["--agent"]
         config.activates = false
+        if let home = MMPaths.ownHome { config.environment = ["MOUSE_MASTER_HOME": home.path] }
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { Agent.shared.terminate() } }
         }
