@@ -1,7 +1,7 @@
 import AppKit
 import MouseMasterKit
 
-/// Something only the device controller can do (it owns the device).
+/// Something that only the mouse itself can do, or what takes care of it.
 enum DeviceRequest {
     case setDPI(Int)
     case shiftDPI(Int)
@@ -165,68 +165,60 @@ final class ActionExecutor {
 
     private var heldNavigation: [String: Behavior] = [:]
 
-    /// The control was pressed. Returns work for the device controller, if any.
-    func press(_ action: Action) -> DeviceRequest? {
+    /// The control was pressed on `mouse`.
+    func press(_ action: Action, by mouse: Mouse?) {
         switch action {
         case .default, .nothing, .gestures:
-            return nil
+            break
         case .keys(let combo):
             synth.press(combo)
-            return nil
         case .mouse(let b):
-            synth.mouse(b, down: true)
-            return nil
+            synth.mouse(b.number, down: true)
         case .builtin(let id):
-            guard var b = behavior(id) else {
-                Log.error("unknown action \(id)")
-                return nil
-            }
+            guard var b = behavior(id) else { return Log.error("unknown action \(id)") }
             if case .navigate(let forward) = b {
                 b = navigationBehavior(forward: forward)
                 heldNavigation[id] = b
             }
-            return begin(b)
+            begin(b, by: mouse)
         case .shiftDPI(let dpi):
-            return .shiftDPI(dpi)
+            mouse?.perform(.shiftDPI(dpi))
         default:
-            return run(action)
+            run(action, by: mouse)
         }
     }
 
-    func release(_ action: Action) -> DeviceRequest? {
+    func release(_ action: Action, by mouse: Mouse?) {
         switch action {
         case .keys(let combo):
             synth.release(combo)
         case .mouse(let b):
-            synth.mouse(b, down: false)
+            synth.mouse(b.number, down: false)
         case .builtin(let id):
             var b = behavior(id)
             if case .navigate? = b { b = heldNavigation.removeValue(forKey: id) }
             if let b { end(b) }
         case .shiftDPI:
-            return .unshiftDPI
+            mouse?.perform(.unshiftDPI)
         default:
             break
         }
-        return nil
     }
 
-    /// Performs an action once (gesture directions, wheel steps, the menu, the app).
-    @discardableResult
-    func run(_ action: Action) -> DeviceRequest? {
+    /// Performs an action once (gesture directions, wheel steps, the window).
+    func run(_ action: Action, by mouse: Mouse?) {
         switch action {
         case .default, .nothing, .gestures:
-            return nil
+            break
         case .keys(let combo):
             synth.tap(combo)
         case .mouse(let b):
-            synth.click(b)
+            synth.click(b.number)
         case .builtin(let id):
-            guard var b = behavior(id) else { return nil }
+            guard var b = behavior(id) else { return }
             if case .navigate(let forward) = b { b = navigationBehavior(forward: forward) }
-            let request = begin(b)
+            begin(b, by: mouse)
             end(b)
-            return request
         case .command(let cmd):
             Self.shell(cmd)
         case .open(let target):
@@ -235,58 +227,48 @@ final class ActionExecutor {
             Self.run("/usr/bin/shortcuts", ["run", name])
         case .text(let s):
             synth.type(s)
-        case .setDPI(let d):
-            return .setDPI(d)
-        case .shiftDPI(let d):
-            return .setDPI(d)
+        case .setDPI(let d), .shiftDPI(let d):
+            mouse?.perform(.setDPI(d))
         case .switchHost(let h):
-            return .switchHost(h)
+            mouse?.perform(.switchHost(h))
         case .macro(let steps):
-            runMacro(steps)
+            runMacro(steps, by: mouse)
         }
-        return nil
     }
 
-    private func begin(_ b: Behavior) -> DeviceRequest? {
+    private func begin(_ b: Behavior, by mouse: Mouse?) {
         switch b {
         case .combo(let c): synth.press(c)
         case .hotKey(let id, let fallback):
             if !hotKeys.post(id, synth: synth), let fallback { synth.tap(fallback) }
         case .media(let key): synth.media(key, down: true)
-        case .mouse(let m): synth.mouse(m, down: true)
-        case .doubleClick: synth.click(.left, count: 2)
-        case .scroll(let dx, let dy): return .scroll(dx: dx, dy: dy)
-        case .device(let r): return r
+        case .mouse(let m): synth.mouse(m.number, down: true)
+        case .doubleClick: synth.click(MouseButton.left.number, count: 2)
+        case .scroll(let dx, let dy): mouse?.perform(.scroll(dx: dx, dy: dy))
+        case .device(let r): mouse?.perform(r)
         case .run(let f): f(self)
         case .navigate: break
         }
-        return nil
     }
 
     private func end(_ b: Behavior) {
         switch b {
         case .combo(let c): synth.release(c)
         case .media(let key): synth.media(key, down: false)
-        case .mouse(let m): synth.mouse(m, down: false)
+        case .mouse(let m): synth.mouse(m.number, down: false)
         default: break
         }
     }
 
     private var macroTask: Task<Void, Never>?
 
-    private func runMacro(_ steps: [MacroStep]) {
+    private func runMacro(_ steps: [MacroStep], by mouse: Mouse?) {
         macroTask?.cancel()
-        macroTask = Task { @MainActor [weak self] in
+        macroTask = Task { @MainActor [weak self, weak mouse] in
             for step in steps {
                 guard let self, !Task.isCancelled else { return }
-                switch step {
-                case .keys(let k): self.synth.tap(k)
-                case .builtin(let id): self.run(.builtin(id))
-                case .click(let b): self.synth.click(b)
-                case .delay(let ms): try? await Task.sleep(nanoseconds: UInt64(max(ms, 0)) * 1_000_000)
-                case .command(let c): Self.shell(c)
-                case .text(let t): self.synth.type(t)
-                }
+                if case .delay(let ms) = step { try? await Task.sleep(nanoseconds: UInt64(max(ms, 0)) * 1_000_000) }
+                if let action = step.action { self.run(action, by: mouse) }
                 // Let the target app process each step.
                 try? await Task.sleep(nanoseconds: 12_000_000)
             }

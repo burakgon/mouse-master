@@ -27,11 +27,11 @@ let package = Package(
                 .linkedFramework("UserNotifications"),
             ]
         ),
-        // The app: the settings window (SwiftUI), or the agent when started with --agent.
+        // The app: the window (AppKit around the page in ../ui), or the agent when started with --agent.
         .executableTarget(
             name: "MouseMaster",
             dependencies: ["AgentCore", "MouseMasterKit"],
-            linkerSettings: [.linkedFramework("ServiceManagement"), .linkedFramework("Carbon")]
+            linkerSettings: [.linkedFramework("WebKit"), .linkedFramework("ServiceManagement"), .linkedFramework("Carbon")]
         ),
         // Command line client and diagnostics.
         .executableTarget(name: "mmctl", dependencies: ["HIDPP", "MouseMasterKit"]),

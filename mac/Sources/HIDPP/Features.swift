@@ -754,6 +754,23 @@ public struct HapticConfig: Codable, Equatable, Sendable {
     public var level: Int
 }
 
+/// What the motor can play, and what that is called here (the same as on Linux). Logitech calls
+/// the first ones sharp and damp state change, sharp, damp and subtle collision.
+public enum HapticWaveform {
+    static let all: [(number: UInt8, name: String)] = [
+        (0x00, "sharp"), (0x01, "damp"), (0x02, "bump"), (0x03, "cushion"), (0x04, "subtle"), (0x1B, "whisper"),
+        (0x05, "happy"), (0x06, "angry"), (0x07, "done"), (0x08, "square"), (0x09, "wave"), (0x0A, "firework"),
+        (0x0B, "mad"), (0x0C, "knock"), (0x0D, "jingle"), (0x0E, "ringing"),
+    ]
+
+    /// Those that a device has: one bit for each number.
+    public static func names(in supported: UInt32) -> [String] {
+        all.filter { supported & (1 << UInt32($0.number)) != 0 }.map(\.name)
+    }
+
+    public static func number(_ name: String) -> UInt8? { all.first { $0.name == name }?.number }
+}
+
 public extension HIDPPDevice {
     func readHaptics() async throws -> HapticConfig {
         let p = try await call(FeatureID.haptic, 1)
@@ -765,7 +782,13 @@ public extension HIDPPDevice {
         try await call(FeatureID.haptic, 2, [enabled ? 1 : 0, l])
     }
 
-    func playHaptic(_ waveform: UInt8) async throws {
-        try await call(FeatureID.haptic, 4, [waveform])
+    /// The names of what it can play.
+    func readHapticWaveforms() async throws -> [String] {
+        HapticWaveform.names(in: try await call(FeatureID.haptic, 0).u32(4))
+    }
+
+    func playHaptic(_ name: String) async throws {
+        guard let number = HapticWaveform.number(name) else { return }
+        try await call(FeatureID.haptic, 4, [number])
     }
 }

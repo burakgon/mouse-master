@@ -20,7 +20,7 @@ public struct Config: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = c.value(.version, Config.currentVersion)
         general = c.value(.general, General())
-        devices = c.value(.devices, [:])
+        devices = c.entries(.devices)
     }
 }
 
@@ -37,14 +37,16 @@ public struct General: Codable, Equatable, Sendable {
     public var appProfiles = true
     /// Temporarily give every control its native behaviour back.
     public var paused = false
-    /// Look for newer versions (GitHub releases) a few times a day.
+    /// Look for newer versions, fetch them, and put them in place while the window is closed.
     public var checkForUpdates = true
+    /// The window makes sounds.
+    public var sounds = true
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case showMenuBarIcon, showBatteryInMenuBar, osd, notifications, lowBatteryPercent, appProfiles, paused
-        case checkForUpdates
+        case checkForUpdates, sounds
     }
 
     public init(from decoder: Decoder) throws {
@@ -58,12 +60,17 @@ public struct General: Codable, Equatable, Sendable {
         appProfiles = c.value(.appProfiles, d.appProfiles)
         paused = c.value(.paused, d.paused)
         checkForUpdates = c.value(.checkForUpdates, d.checkForUpdates)
+        sounds = c.value(.sounds, d.sounds)
     }
 }
 
 public struct DeviceConfig: Codable, Equatable, Sendable {
-    /// Last known name, for people reading the file.
+    /// The last name the mouse has said itself.
     public var name = ""
+    /// What its owner calls it.
+    public var title: String?
+    /// What its owner says it looks like. Only the window knows what to do with it.
+    public var look: String?
     public var settings = DeviceSettings()
     /// Bindings used when no application profile matches.
     public var bindings = Bindings()
@@ -72,14 +79,22 @@ public struct DeviceConfig: Codable, Equatable, Sendable {
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case name, settings, bindings, profiles }
+    enum CodingKeys: String, CodingKey { case name, title, look, settings, bindings, profiles }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = c.value(.name, "")
+        title = c.optional(.title)
+        look = c.optional(.look)
         settings = c.value(.settings, DeviceSettings())
         bindings = c.value(.bindings, Bindings())
-        profiles = c.value(.profiles, [])
+        profiles = c.entries(.profiles)
+    }
+
+    /// What this mouse is called wherever it is named.
+    public func title(of name: String) -> String {
+        let own = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return own.isEmpty ? name : own
     }
 
     /// The profile for an application, if one is enabled for it.
@@ -102,6 +117,10 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var dpi: Int?
     /// Values cycled through by the DPI actions.
     public var dpiPresets: [Int] = []
+    /// What "Slow pointer" goes down to. The window writes it into the buttons.
+    public var slowDpi: Int?
+    /// Where the mouse itself knows only one speed: 1 is as it came.
+    public var pointerSpeed: Double?
     public var wheelMode: WheelModeSetting?
     /// Automatic switch to free spin when scrolling fast.
     public var smartShift: Bool?
@@ -109,7 +128,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     public var smartShiftThreshold: Int?
     /// Ratchet force in percent, on devices with tunable torque.
     public var smartShiftTorque: Int?
-    /// Smooth, high resolution scrolling with the main wheel (default on).
+    /// Smooth scrolling with the main wheel (default on, except for plain mice).
     public var smoothScroll: Bool?
     /// Scroll direction of this mouse; nil follows the system setting.
     public var scrollDirection: ScrollDirection?
@@ -124,14 +143,14 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
-    public var effectiveSmoothScroll: Bool { smoothScroll ?? true }
+    public var effectivePointerSpeed: Double { min(max(pointerSpeed ?? 1, 0.1), 3) }
     public var effectiveScrollSpeed: Double { min(max(scrollSpeed ?? 1, 0.1), 5) }
     public var effectiveScrollAcceleration: Double { min(max(scrollAcceleration ?? 1, 0), 3) }
 
     public static let defaultDPIPresets = [800, 1600, 3200]
 
     enum CodingKeys: String, CodingKey {
-        case dpi, dpiPresets, wheelMode, smartShift, smartShiftThreshold, smartShiftTorque, smoothScroll
+        case dpi, dpiPresets, slowDpi, pointerSpeed, wheelMode, smartShift, smartShiftThreshold, smartShiftTorque, smoothScroll
         case scrollDirection, scrollSpeed, scrollAcceleration, thumbwheelInvert, haptics, hapticsLevel
     }
 
@@ -139,6 +158,8 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         dpi = c.optional(.dpi)
         dpiPresets = c.value(.dpiPresets, [])
+        slowDpi = c.optional(.slowDpi)
+        pointerSpeed = c.optional(.pointerSpeed)
         wheelMode = c.optional(.wheelMode)
         smartShift = c.optional(.smartShift)
         smartShiftThreshold = c.optional(.smartShiftThreshold)
@@ -219,7 +240,7 @@ public struct Bindings: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        buttons = c.value(.buttons, [:])
+        buttons = c.entries(.buttons)
         thumbwheel = c.optional(.thumbwheel)
         thumbwheelTap = c.optional(.thumbwheelTap)
     }

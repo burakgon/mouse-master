@@ -1,30 +1,29 @@
 import AppKit
 import MouseMasterKit
 import Security
-@preconcurrency import UserNotifications
 
-/// Keeps Mouse Master up to date from its GitHub releases. It looks for a newer version a
-/// few times a day and installs one when asked: it downloads the zipped app attached to
-/// the release, checks that the same team signed it, swaps it in and restarts. A tampered
-/// download, or anybody else's app, never replaces this one.
+/// Keeps Mouse Master up to date from its GitHub releases. It looks for a newer version a few
+/// times a day, fetches the zipped app of that release, checks that the same team signed it,
+/// and puts it in the place of this one as soon as nobody would notice: the window is closed
+/// and the hand rests. A tampered download, or anybody else's app, never replaces this one.
 @MainActor
 final class Updater {
     unowned let agent: Agent
     private(set) var status = UpdateStatus()
     private var release: GitHubRelease?
-    private var timer: Timer?
-    private var installing = false
+    /// The new version: fetched, checked and next to this one.
+    private var staged: (version: String, app: URL)?
+    private var fetching: Task<String?, Never>?
+    /// The version that couldn't take over by itself. It isn't tried again and again.
+    private var stubborn: String?
+    private var lookTimer: Timer?
+    private var restTimer: Timer?
 
     /// "owner/name" of the GitHub repository that publishes the releases.
     nonisolated static let repository = Bundle.main.object(forInfoDictionaryKey: "MMUpdateRepository") as? String
     /// The team that signs the releases (Developer ID).
     nonisolated static let teamID = Bundle.main.object(forInfoDictionaryKey: "MMUpdateTeamIdentifier") as? String
     static let interval: TimeInterval = 6 * 3600
-    nonisolated static let notificationPrefix = "update-"
-
-    /// Left behind when an update restarts the agent while the settings window is open: the
-    /// new agent opens it again.
-    static var reopenMarker: URL { MMPaths.supportDirectory.appendingPathComponent("reopen-settings") }
 
     init(agent: Agent) {
         self.agent = agent
@@ -35,71 +34,70 @@ final class Updater {
         Bundle.main.bundleURL.pathExtension == "app" && Self.repository != nil && Self.teamID != nil
     }
 
-    var isBusy: Bool { status.phase != .idle }
+    private var byItself: Bool { agent.store.config.general.checkForUpdates }
+    /// Whether this copy can be replaced at all.
+    private var canReplace: Bool { FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path) }
 
     func start() {
         guard isAvailable else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-            MainActor.assumeIsolated { self?.checkIfEnabled() }
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { MainActor.assumeIsolated { self.lookByItself() } }
         let t = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkIfEnabled() }
+            MainActor.assumeIsolated { self?.lookByItself() }
         }
         t.tolerance = 600
         RunLoop.main.add(t, forMode: .common)
-        timer = t
+        lookTimer = t
     }
 
-    private func checkIfEnabled() {
-        guard agent.store.config.general.checkForUpdates else { return }
-        Task { [weak self] in
+    func lookByItself() {
+        guard isAvailable, byItself else { return }
+        Task {
+            var problem = await look()
+            if problem == nil, fetchesByItself { problem = await fetch() }
             // Offline right after login, say: try again sooner than the next round.
-            guard let failed = await self?.check(), !failed.isEmpty else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30 * 60) { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.status.error != nil else { return }
-                    self.checkIfEnabled()
-                }
+            guard problem != nil else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30 * 60) {
+                MainActor.assumeIsolated { if self.status.error != nil { self.lookByItself() } }
             }
         }
     }
 
-    // MARK: Checking
+    private var fetchesByItself: Bool { status.available && byItself && canReplace && stubborn != status.latestVersion }
 
-    /// Looks for a newer release. Returns why that failed, or nil.
-    @discardableResult
-    func check(userInitiated: Bool = false) async -> String? {
-        guard isAvailable, let repository = Self.repository else {
-            return "This copy of Mouse Master cannot update itself."
-        }
-        guard !installing else { return nil }
+    /// Somebody wants to know. Answers with what there is to say, or with what went wrong.
+    func lookNow() async -> (sentence: String?, problem: String?) {
+        if let problem = await look() { return (nil, problem) }
+        guard status.available, let version = status.latestVersion else { return ("This is the newest", nil) }
+        guard fetchesByItself, status.phase != .ready else { return ("There is Mouse Master \(version)", nil) }
+        Task { await fetch() }
+        return ("Mouse Master \(version) is on its way", nil)
+    }
+
+    // MARK: Looking
+
+    /// Looks for a newer release. Answers with what went wrong, or nil.
+    private func look() async -> String? {
+        guard isAvailable, let repository = Self.repository else { return "This copy of Mouse Master can’t update itself." }
+        guard status.phase == .idle || status.phase == .ready else { return nil }
         change { $0.phase = .checking }
         do {
             let found = try await Self.latestRelease(of: repository, userAgent: userAgent)
+            let isNewer = found.map { AppVersion.isNewer($0.version, than: agent.version) } ?? false
             release = found
-            let available = found.map { AppVersion.isNewer($0.version, than: agent.version) } ?? false
+            if staged?.version != found?.version { staged = nil }
             change {
-                $0.phase = installing ? $0.phase : .idle
+                $0.phase = staged == nil ? .idle : .ready
                 $0.error = nil
-                $0.lastChecked = Date()
+                $0.checkedAt = (Date().timeIntervalSince1970 * 1000).rounded()
                 $0.latestVersion = found?.version
-                $0.available = available
+                $0.available = isNewer
                 $0.notes = found?.notes
                 $0.pageURL = found?.page.absoluteString
             }
-            if available, let found {
-                Log.info("Mouse Master \(found.version) is available (running \(agent.version))")
-                if !userInitiated { announce(found) }
-            }
+            if isNewer, let found { Log.info("Mouse Master \(found.version) is available (running \(agent.version))") }
             return nil
         } catch {
-            let message = Self.describe(error)
-            Log.error("cannot check for updates: \(message)")
-            change {
-                $0.phase = installing ? $0.phase : .idle
-                $0.error = message
-            }
-            return message
+            return failed("can’t look for updates", error)
         }
     }
 
@@ -124,51 +122,55 @@ final class Updater {
         return release.draft || release.prerelease ? nil : release
     }
 
-    // MARK: Installing
+    // MARK: Fetching
 
-    /// Downloads the newest release, checks it, puts it in place of this copy and restarts.
-    /// Returns why that failed, or nil.
-    @discardableResult
-    func install() async -> String? {
-        if !status.available || release == nil, let error = await check(userInitiated: true) { return error }
-        guard let release, status.available else { return "Mouse Master is up to date." }
+    /// Fetches the newest release and checks it, unless that is done already or just going on.
+    private func fetch() async -> String? {
+        if let fetching { return await fetching.value }
+        guard let release, status.available, staged?.version != release.version else { return nil }
+        let work = Task { await self.fetch(release) }
+        fetching = work
+        defer { fetching = nil }
+        return await work.value
+    }
+
+    private func fetch(_ release: GitHubRelease) async -> String? {
         guard let archive = release.archive, let team = Self.teamID else {
-            return "Release \(release.version) has no app attached. Download it from GitHub instead."
+            return failed("can’t get Mouse Master \(release.version)", UpdateError.message("Release \(release.version) has no app for the Mac. Get it from GitHub instead."))
         }
-        guard !installing else { return nil }
-        installing = true
         change {
             $0.phase = .downloading
+            $0.progress = 0
             $0.error = nil
         }
         do {
-            let installed = Bundle.main.bundleURL
-            let app = try await Self.download(archive, near: installed, userAgent: userAgent)
-            change { $0.phase = .installing }
+            let current = agent.version
+            let app = try await Self.download(archive, near: Bundle.main.bundleURL, userAgent: userAgent) { [weak self] part in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.progressed(to: part) } }
+            }
             // Off the main actor: checking the signature of the whole bundle takes a moment, and
             // the main run loop handles the mouse.
-            let current = agent.version
-            try await Task.detached(priority: .userInitiated) {
-                try Self.verify(app, team: team, newerThan: current)
-                try Self.replace(installed, with: app)
-            }.value
-            Log.info("installed Mouse Master \(release.version); restarting")
-            restart()
+            try await Task.detached(priority: .utility) { try Self.verify(app, team: team, newerThan: current) }.value
+            staged = (release.version, app)
+            Log.info("Mouse Master \(release.version) is here and checked")
+            change {
+                $0.phase = .ready
+                $0.progress = 1
+            }
+            waitForRest()
             return nil
         } catch {
-            installing = false
-            let message = Self.describe(error)
-            Log.error("cannot install the update: \(message)")
-            change {
-                $0.phase = .idle
-                $0.error = message
-            }
-            return message
+            return failed("can’t get Mouse Master \(release.version)", error)
         }
     }
 
-    nonisolated private static func download(_ asset: GitHubRelease.Asset, near installed: URL,
-                                             userAgent: String) async throws -> URL {
+    private func progressed(to part: Double) {
+        guard status.phase == .downloading, part - status.progress >= 0.01 else { return }
+        change { $0.progress = part }
+    }
+
+    nonisolated private static func download(_ asset: GitHubRelease.Asset, near installed: URL, userAgent: String,
+                                             progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let fm = FileManager.default
         // On the volume of the installed copy, so putting the new one in place is a rename.
         let work = (try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: installed, create: true))
@@ -176,7 +178,7 @@ final class Updater {
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         var request = URLRequest(url: asset.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        let (file, response) = try await URLSession.shared.download(for: request)
+        let (file, response) = try await URLSession.shared.download(for: request, delegate: DownloadProgress(progress))
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw UpdateError.http(code) }
         let zip = work.appendingPathComponent("update.zip")
@@ -219,6 +221,65 @@ final class Updater {
         }
     }
 
+    // MARK: Taking over
+
+    /// Somebody wants the newest version now. Answers with what went wrong, or nil.
+    func install() async -> String? {
+        if !status.available, let error = await look() { return error }
+        guard status.available else { return "This is the newest" }
+        if let error = await fetch() { return error }
+        return await takeOver()
+    }
+
+    func windowChanged() {
+        if status.phase == .ready { waitForRest() }
+    }
+
+    /// The new version takes over by itself when nobody would notice.
+    private func waitForRest() {
+        guard restTimer == nil else { return }
+        let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.takeOverIfAtRest() }
+        }
+        t.tolerance = 1
+        RunLoop.main.add(t, forMode: .common)
+        restTimer = t
+    }
+
+    private func takeOverIfAtRest() {
+        guard status.phase == .ready, byItself, !agent.server.hasWindow else {
+            restTimer?.invalidate()
+            restTimer = nil
+            return
+        }
+        guard UpdateMoment.isGood(buttonHeld: (0..<8).contains { CGEventSource.buttonState(.hidSystemState, button: CGMouseButton(rawValue: $0)!) },
+                                  resting: CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)) else { return }
+        restTimer?.invalidate()
+        restTimer = nil
+        Task { await takeOver() }
+    }
+
+    @discardableResult
+    private func takeOver() async -> String? {
+        guard let staged, let team = Self.teamID, status.phase == .ready else { return "This is the newest" }
+        change { $0.phase = .installing }
+        do {
+            let installed = Bundle.main.bundleURL, current = agent.version
+            try await Task.detached(priority: .userInitiated) {
+                // It has been lying around for a while.
+                try Self.verify(staged.app, team: team, newerThan: current)
+                try Self.replace(installed, with: staged.app)
+            }.value
+            Log.info("installed Mouse Master \(staged.version); restarting")
+            restart()
+            return nil
+        } catch {
+            stubborn = staged.version
+            self.staged = nil
+            return failed("can’t put Mouse Master \(staged.version) in place", error)
+        }
+    }
+
     /// Moves the new app to where this one is; puts this one back if that fails.
     nonisolated static func replace(_ installed: URL, with app: URL) throws {
         let fm = FileManager.default
@@ -238,164 +299,85 @@ final class Updater {
         try? fm.removeItem(at: previous)
     }
 
-    /// The settings window runs the old version too: close it, and the new agent opens it
-    /// again. launchd starts the new agent once this one has given the mouse back.
+    /// The window runs the old version too: it is closed, and the new agent opens it again.
+    /// launchd starts the new agent once this one has given the mouse back.
     private func restart() {
-        let me = ProcessInfo.processInfo.processIdentifier
-        let windows = NSRunningApplication.runningApplications(withBundleIdentifier: MMPaths.appBundleID)
-            .filter { $0.processIdentifier != me && $0.activationPolicy == .regular }
-        if !windows.isEmpty {
-            FileManager.default.createFile(atPath: Self.reopenMarker.path, contents: nil)
-        }
+        let window = agent.server.windowPID
+        if window != nil { FileManager.default.createFile(atPath: Agent.reopenMarker.path, contents: nil) }
         // A moment for replies to reach the clients that asked.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             MainActor.assumeIsolated {
-                for w in windows { kill(w.processIdentifier, SIGTERM) }
+                window.map { _ = kill($0, SIGTERM) }
                 self?.agent.relaunch()
             }
         }
     }
 
-    // MARK: Telling the user
-
-    /// A notification, once per version, for updates found in the background.
-    private func announce(_ release: GitHubRelease) {
-        let key = "announcedUpdate"
-        guard Bundle.main.bundleIdentifier != nil, UserDefaults.standard.string(forKey: key) != release.version else { return }
-        UserDefaults.standard.set(release.version, forKey: key)
-        let version = release.version
-        let identifier = Self.notificationPrefix + version
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = "Mouse Master \(version) is available"
-            content.body = "Click to see what's new and install it."
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
-        }
-    }
-
-    /// Asks whether to install the newest version.
-    func presentUpdate() {
-        guard let release, status.available else { return }
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = "Mouse Master \(release.version) is available"
-        var info = "You have version \(agent.version)."
-        if let notes = Self.summary(of: release.notes) { info += "\n\n" + notes }
-        alert.informativeText = info
-        alert.addButton(withTitle: "Install and Restart")
-        alert.addButton(withTitle: "Later")
-        alert.addButton(withTitle: "Release Notes")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            Task {
-                if let error = await install() { Self.showError("Mouse Master could not be updated", error) }
-            }
-        case .alertThirdButtonReturn:
-            NSWorkspace.shared.open(release.page)
-        default:
-            break
-        }
-    }
-
-    /// "Check for Updates…" in the menu: always answers, even when there is nothing new.
-    func checkAndReport() {
-        Task {
-            if let error = await check(userInitiated: true) {
-                Self.showError("Mouse Master could not check for updates", error)
-            } else if status.available {
-                presentUpdate()
-            } else {
-                NSApp.activate()
-                let alert = NSAlert()
-                alert.messageText = "Mouse Master is up to date"
-                alert.informativeText = "Version \(agent.version) is the newest version."
-                alert.runModal()
-            }
-        }
-    }
-
-    private static func showError(_ title: String, _ message: String) {
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = title
-        alert.informativeText = message
-        alert.runModal()
-    }
-
-    /// The first lines of the release notes, without Markdown headings.
-    nonisolated static func summary(of notes: String?) -> String? {
-        guard let notes else { return nil }
-        let lines = notes.split(separator: "\n", omittingEmptySubsequences: true)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        guard !lines.isEmpty else { return nil }
-        var text = lines.prefix(10).joined(separator: "\n")
-        if text.count > 900 { text = String(text.prefix(900)) + "…" }
-        return text
-    }
-
     // MARK: Helpers
+
+    private func failed(_ what: String, _ error: Error) -> String {
+        let message = Self.describe(error)
+        Log.error("\(what): \(message)")
+        change {
+            $0.phase = staged == nil ? .idle : .ready
+            $0.error = message
+        }
+        return message
+    }
+
+    private func change(_ change: (inout UpdateStatus) -> Void) {
+        change(&status)
+        agent.setNeedsPublish()
+    }
 
     private var userAgent: String { "MouseMaster/\(agent.version)" }
 
-    private func change(_ f: (inout UpdateStatus) -> Void) {
-        let before = status
-        f(&status)
-        if status != before { agent.setNeedsPublish() }
-    }
-
-    nonisolated private static func run(_ tool: String, _ arguments: String...) throws {
+    nonisolated private static func run(_ path: String, _ arguments: String...) throws {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: tool)
+        p.executableURL = URL(fileURLWithPath: path)
         p.arguments = arguments
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
         p.waitUntilExit()
         guard p.terminationStatus == 0 else {
-            throw UpdateError.message("\(URL(fileURLWithPath: tool).lastPathComponent) failed with status \(p.terminationStatus).")
+            throw UpdateError.message("The download could not be unpacked.")
         }
     }
 
     nonisolated static func describe(_ error: Error) -> String {
         switch error {
-        case let e as UpdateError: return e.description
-        case let e as URLError: return e.localizedDescription
+        case let e as UpdateError: return e.text
+        case let e as URLError where e.code == .notConnectedToInternet: return "You are offline."
+        case is DecodingError: return "GitHub sent an answer that Mouse Master cannot read."
         default: return error.localizedDescription
         }
     }
 }
 
-enum UpdateError: Error, CustomStringConvertible {
-    case message(String)
-    case http(Int)
+/// Tells how much of a download is here, from 0 to 1.
+private final class DownloadProgress: NSObject, URLSessionTaskDelegate {
+    private let tell: @Sendable (Double) -> Void
+    private var watch: NSKeyValueObservation?
 
-    var description: String {
-        switch self {
-        case .message(let m): return m
-        case .http(403), .http(429): return "GitHub is limiting requests right now; try again later."
-        case .http(let code): return "GitHub answered with status \(code)."
-        }
+    init(_ tell: @escaping @Sendable (Double) -> Void) {
+        self.tell = tell
+    }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        watch = task.progress.observe(\.fractionCompleted) { [tell] progress, _ in tell(progress.fractionCompleted) }
     }
 }
 
-/// Clicking an update notification asks whether to install it.
-final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate {
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                withCompletionHandler completionHandler: @escaping () -> Void) {
-        let id = response.notification.request.identifier
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                if id.hasPrefix(Updater.notificationPrefix) { Agent.shared.updater.presentUpdate() }
-            }
-        }
-        completionHandler()
-    }
+enum UpdateError: Error {
+    case message(String)
+    case http(Int)
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .list])
+    var text: String {
+        switch self {
+        case .message(let m): return m
+        case .http(403), .http(429): return "GitHub answers too many requests from here at the moment. Try again later."
+        case .http(let code): return "GitHub answered with an error (\(code))."
+        }
     }
 }

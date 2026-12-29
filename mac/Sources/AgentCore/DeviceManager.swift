@@ -74,6 +74,8 @@ final class DeviceManager {
         let channel: HIDPPChannel
         var direct: DeviceController?
         var receiver: ReceiverController?
+        /// Its number in the registry.
+        lazy var number = Registry.number(of: IOHIDDeviceGetService(transport.device))
 
         init(transport: HIDTransport, channel: HIDPPChannel) {
             self.transport = transport
@@ -107,6 +109,28 @@ final class DeviceManager {
 
     func controller(for id: String) -> DeviceController? {
         controllers.first { $0.id == id }
+    }
+
+    enum Owner {
+        case mouse(DeviceController)
+        /// It speaks HID++, but which mouse it is will only be known when it is on.
+        case unknownYet
+        case nobody
+    }
+
+    /// Who takes care of a mouse that the system knows. With a cable or a receiver HID++ has a
+    /// HID device of its own, next to the one of the mouse.
+    func owner(of number: UInt64, _ facts: PointerFacts) -> Owner {
+        func isSame(_ other: UInt64?, _ info: HIDDeviceInfo) -> Bool {
+            other == number || (info.vendorID == facts.vendor && info.locationID == facts.location && facts.location != 0)
+        }
+        for node in nodes.values where isSame(node.number, node.transport.info) {
+            if let c = node.controllers.first(where: \.isOnline) { return .mouse(c) }
+            let here = node.controllers
+            return !here.isEmpty && here.allSatisfy(\.isMute) ? .nobody : .unknownYet
+        }
+        let refused = denied.contains { isSame(Registry.number(of: IOHIDDeviceGetService($0)), HIDDeviceInfo(device: $0)) }
+        return refused ? .unknownYet : .nobody
     }
 
     func start() {

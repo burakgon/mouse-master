@@ -1,21 +1,25 @@
 #!/bin/bash
-# Builds "Mouse Master.app" into ./build, with the agent and mmctl inside, and signs it.
+# Builds "Mouse Master.app" into ./build: the app and its agent, mmctl and the window's
+# interface from ../ui. The version is ../VERSION.
 #
-#   scripts/build.sh                 release build for this Mac's architecture
-#   ARCHS="arm64 x86_64" scripts/build.sh    universal build
+#   scripts/build.sh                         for this Mac's architecture
+#   ARCHS="arm64 x86_64" scripts/build.sh    universal
 #   CODESIGN_IDENTITY=- scripts/build.sh     ad-hoc signature
+#   TRY=1 scripts/build.sh                   "Mouse Master Try.app": another app for macOS, with settings
+#                                            of its own, that leaves the installed one alone
 #
 # Releases are built by scripts/release.sh, which also notarizes them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION=$(cat VERSION)
+VERSION=$(cat ../VERSION)
 # Fixed per version: a changing Info.plist changes the ad-hoc signature, and macOS ties
 # the Accessibility and Input Monitoring permissions to it.
 BUILD_NUMBER=${BUILD_NUMBER:-$VERSION}
 ARCHS=${ARCHS:-$(uname -m)}
-ARCH_FLAGS=()
-for a in $ARCHS; do ARCH_FLAGS+=(--arch "$a"); done
+ID=com.burakgon.MouseMaster
+NAME="Mouse Master"
+[[ -z "${TRY:-}" ]] || { ID=$ID.Try; NAME="$NAME Try"; }
 
 # The signature decides whether macOS treats a new build as the same app. With a Developer
 # ID certificate (a team ID) it keeps the Accessibility and Input Monitoring permissions
@@ -39,46 +43,66 @@ if [[ -z "${CODESIGN_IDENTITY:-}" ]]; then
         CODESIGN_IDENTITY=-
     fi
 fi
-SIGNER=$CODESIGN_IDENTITY
-if [[ "$CODESIGN_IDENTITY" =~ ^[0-9A-Fa-f]{40}$ ]]; then
-    SIGNER=$(security find-identity -v -p codesigning 2>/dev/null \
-        | sed -n "s/.*$CODESIGN_IDENTITY \"\(.*\)\".*/\1/p" | head -1)
-fi
 
-echo "==> Building Mouse Master $VERSION ($BUILD_NUMBER) for $ARCHS"
-swift build -c release "${ARCH_FLAGS[@]}" --product MouseMaster
-swift build -c release "${ARCH_FLAGS[@]}" --product mmctl
-BIN=$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)
+echo "==> Building $NAME $VERSION for $ARCHS"
+mkdir -p build
 
-APP="build/Mouse Master.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchAgents" "$APP/Contents/Helpers"
-
-ICON=build/AppIcon.icns
-if [[ ! -f $ICON || Resources/Artwork/AppIcon.svg -nt $ICON || scripts/make-icon.swift -nt $ICON ]]; then
-    echo "==> Rendering the icon"
-    mkdir -p build
-    swift scripts/make-icon.swift Resources/Artwork/AppIcon.svg "$ICON"
-fi
-
-plist() {
-    sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" "$1" > "$2"
+# The interface, if anything that it is made of has changed.
+interface() {
+    local ui=../ui out="$PWD/build/ui"
+    if [[ -f "$out/index.html" && -z "$(find "$ui" ../contract ../CHANGELOG.md ../VERSION -path "$ui/node_modules" -prune -o \
+        -path "$ui/dist" -prune -o -type f -newer "$out/index.html" -print -quit)" ]]; then return; fi
+    cd "$ui"
+    [[ node_modules/.package-lock.json -nt package-lock.json ]] || npm ci --no-audit --no-fund --loglevel=error
+    npx vite build --outDir "$out" --emptyOutDir --logLevel warn
 }
 
-plist Resources/Bundle/App-Info.plist "$APP/Contents/Info.plist"
-printf 'APPL????' > "$APP/Contents/PkgInfo"
-cp Resources/Bundle/com.burakgon.MouseMaster.Agent.plist "$APP/Contents/Library/LaunchAgents/"
-cp "$BIN/MouseMaster" "$APP/Contents/MacOS/Mouse Master"
-cp "$BIN/mmctl" "$APP/Contents/Helpers/mmctl"
-cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
-cp Resources/Artwork/*.svg "$APP/Contents/Resources/"
+# Both architectures at the same time: each has a build folder of its own.
+program() {
+    local arch=$1 folder=.build
+    [[ $arch == "$(uname -m)" ]] || folder=.build/$arch
+    swift build -c release --arch "$arch" --scratch-path "$folder" --quiet
+    # Where it is, without asking SwiftPM once more.
+    ln -sfn "../$folder/$arch-apple-macosx/release" "build/$arch"
+}
 
-echo "==> Signing with: $SIGNER"
-# Notarization needs a secure timestamp; other signatures skip it (it needs the network).
+JOBS=()
+interface & JOBS+=($!)
+for a in $ARCHS; do program "$a" & JOBS+=($!); done
+for job in "${JOBS[@]}"; do wait "$job"; done
+
+APP="build/$NAME.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
+
+# One file for all architectures.
+join() {
+    local parts=()
+    for a in $ARCHS; do parts+=("build/$a/$1"); done
+    if [[ ${#parts[@]} == 1 ]]; then cp "${parts[0]}" "$2"; else lipo -create "${parts[@]}" -output "$2"; fi
+}
+join MouseMaster "$APP/Contents/MacOS/Mouse Master"
+join mmctl "$APP/Contents/Helpers/mmctl"
+
+sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" -e "s/__ID__/$ID/" -e "s/__NAME__/$NAME/" \
+    Resources/Bundle/App-Info.plist > "$APP/Contents/Info.plist"
+printf 'APPL????' > "$APP/Contents/PkgInfo"
+mkdir "$APP/Contents/Resources"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp -R build/ui "$APP/Contents/Resources/ui"
+# What `--demo` shows.
+cp ../contract/examples/mac.json "$APP/Contents/Resources/demo.json"
+if [[ -z "${TRY:-}" ]]; then
+    mkdir -p "$APP/Contents/Library/LaunchAgents"
+    cp Resources/Bundle/com.burakgon.MouseMaster.Agent.plist "$APP/Contents/Library/LaunchAgents/"
+fi
+
+# Notarization needs a secure timestamp. It comes over the network, so nothing else gets one.
 TIMESTAMP=--timestamp=none
-[[ "$SIGNER" == "Developer ID"* ]] && TIMESTAMP=--timestamp
+[[ -z "${NOTARIZABLE:-}" ]] || TIMESTAMP=--timestamp
 SIGN=(codesign --force --options runtime "$TIMESTAMP" ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --sign "$CODESIGN_IDENTITY")
-"${SIGN[@]}" --identifier com.burakgon.MouseMaster.mmctl "$APP/Contents/Helpers/mmctl"
+"${SIGN[@]}" --identifier "$ID.mmctl" "$APP/Contents/Helpers/mmctl" 2>&1 | grep -v "replacing existing signature" || true
 "${SIGN[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
-echo "==> Built $APP ($(du -sh "$APP" | cut -f1))"
+SIGNER=$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)
+echo "==> $APP ($(du -sh "$APP" | cut -f1)), signed by ${SIGNER:-nobody (ad hoc)}"

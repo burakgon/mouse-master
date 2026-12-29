@@ -9,13 +9,13 @@
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.burakgon.MouseMaster</string>
+	<string>__ID__</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>Mouse Master</string>
 	<key>CFBundleDisplayName</key>
-	<string>Mouse Master</string>
+	<string>__NAME__</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -33,10 +33,10 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>MMUpdateRepository</key>
-	<string>burakgon/mouse-master-mac</string>
+	<string>burakgon/mouse-master</string>
 	<key>MMUpdateTeamIdentifier</key>
 	<string>QCB78CL77T</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 Burak Goncu. GPL-3.0-or-later.</string>
+	<string>© 2026 Burak Goncu · BGN Research</string>
 </dict>
 </plist>

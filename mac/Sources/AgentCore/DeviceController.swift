@@ -24,6 +24,8 @@ struct StaticInfo: Codable, Equatable {
     var hostCount: Int?
     var hostNamesWritable: Bool
     var haptics: Bool
+    /// What its motor can play. Not there: nobody has asked it yet.
+    var waveforms: [String]?
     var battery: Bool
     var features: [FeatureEntry]
 }
@@ -88,9 +90,10 @@ final class DeviceCache {
     }
 }
 
-/// Owns one device: reads it, applies the configuration, turns its events into actions.
+/// Takes care of one mouse that speaks HID++: reads it, applies its settings, turns what it
+/// reports into actions. What it can't hand over itself comes through the tap.
 @MainActor
-final class DeviceController {
+final class DeviceController: Mouse {
     unowned let agent: Agent
     let channel: HIDPPChannel
     let index: UInt8
@@ -101,13 +104,20 @@ final class DeviceController {
     private(set) var info: StaticInfo?
     private(set) var snapshot: DeviceSnapshot?
     private(set) var isClosed = false
+    /// It doesn't speak HID++ in the end.
+    private(set) var isMute = false
     private var ready = false
     private var reachable = true
     var id: String? { info?.id }
+    let performer: Performer
+    /// How many buttons the system thinks it has.
+    var buttons = 3 {
+        didSet { if buttons != oldValue { publish() } }
+    }
 
     private var hw = HardwareState()
     private var battery: BatteryInfo?
-    private var batteryWarned = false
+    private var lowBattery = LowBattery()
     private var baselineDPI: Int?
 
     // Buttons
@@ -135,9 +145,7 @@ final class DeviceController {
     private var wheelApplied: WheelReporting?
     private var thumbApplied: ThumbState?
     private var thumbTracker: ThumbwheelTracker?
-    private var wheelAccel: WheelAccelerator?
     private var thumbLit = false
-    private lazy var scroller = SmoothScroller(synth: agent.synth)
 
     // Settings
     private var appliedSettings: DeviceSettings?
@@ -152,9 +160,13 @@ final class DeviceController {
         self.index = index
         self.connection = connection
         self.cacheKey = cacheKey
+        performer = Performer(agent: agent)
+        performer.mouse = self
     }
 
     private var label: String { info?.name ?? "device \(cacheKey)" }
+    /// What its owner calls it.
+    private var title: String { info.map { config.title(of: $0.name) } ?? "Mouse" }
     var config: DeviceConfig { id.flatMap { agent.store.config.devices[$0] } ?? DeviceConfig() }
     private var settings: DeviceSettings { config.settings }
     /// This mouse's scroll direction ("natural" when true).
@@ -172,13 +184,13 @@ final class DeviceController {
         isClosed = true
         ready = false
         releaseAllHeld()
-        scroller.stop()
+        performer.scroller.stop()
         agent.zoomer.finish()
         if var s = snapshot {
             s.online = false
             s.busy = false
             snapshot = s
-            agent.deviceWentOffline(s)
+            agent.wentAway(s)
         }
     }
 
@@ -205,9 +217,9 @@ final class DeviceController {
             }
         } else {
             releaseAllHeld()
-            scroller.stop()
+            performer.scroller.stop()
             snapshot?.online = false
-            agent.deviceChanged(self)
+            agent.changed(self)
         }
     }
 
@@ -221,7 +233,7 @@ final class DeviceController {
                 attempt += 1
                 if connection.transport == "receiver" && e == .unreachable {
                     reachable = false
-                    return // the receiver tells us when it wakes up
+                    return // the receiver tells when it wakes up
                 }
                 Log.debug("\(label): not answering yet (\(e)), retry \(attempt)")
                 try? await Task.sleep(nanoseconds: UInt64(350_000_000 * attempt))
@@ -231,8 +243,10 @@ final class DeviceController {
                     s.error = "\(error)"
                     s.busy = false
                     snapshot = s
-                    agent.deviceChanged(self)
+                } else {
+                    isMute = true
                 }
+                agent.changed(self)
                 return
             }
         }
@@ -243,11 +257,14 @@ final class DeviceController {
         let cached = agent.cache.get(cacheKey)
         let dev = try await HIDPPDevice.open(channel: channel, index: index, cached: cached?.features)
         device = dev
-        let staticInfo: StaticInfo
+        var staticInfo: StaticInfo
         if let cached, cached.features == dev.features {
             staticInfo = cached.info
         } else {
             staticInfo = try await readStaticInfo(dev)
+        }
+        if staticInfo.haptics, staticInfo.waveforms == nil {
+            staticInfo.waveforms = try? await dev.readHapticWaveforms()
         }
         info = staticInfo
         skipFirstMotion = (dev.version(of: FeatureID.reprogControlsV4) ?? 0) >= 5
@@ -260,7 +277,7 @@ final class DeviceController {
         if agent.store.config.devices[id] == nil {
             var dc = DeviceConfig()
             dc.name = staticInfo.name
-            dc.bindings = DefaultBindings.make(controls: Self.controlInfos(staticInfo), thumbwheel: staticInfo.thumb != nil)
+            dc.bindings = DefaultBindings.make(controls: Self.ownControls(staticInfo), thumbwheel: staticInfo.thumb != nil)
             agent.store.update { $0.devices[id] = dc }
             Log.info("\(staticInfo.name): new device, using the default setup")
         } else if agent.store.config.devices[id]?.name != staticInfo.name {
@@ -270,7 +287,7 @@ final class DeviceController {
         ready = true
         reachable = true
         snapshot = makeSnapshot(busy: true)
-        agent.deviceChanged(self)
+        agent.changed(self)
 
         await reconcile(force: true)
         let ms = Int((CACurrentMediaTime() - started) * 1000)
@@ -330,7 +347,7 @@ final class DeviceController {
             smartShiftFeature: dev.smartShiftFeature, smartShiftTorque: smartShift?.torque != nil,
             smartShiftDefault: smartShift.map { Int($0.defaultAutoDisengage) },
             wheel: wheel, thumb: thumb, hostCount: hostCount, hostNamesWritable: namesWritable,
-            haptics: dev.has(FeatureID.haptic), battery: dev.batteryFeature != nil,
+            haptics: dev.has(FeatureID.haptic), waveforms: nil, battery: dev.batteryFeature != nil,
             features: dev.features.entries.sorted { $0.index < $1.index })
     }
 
@@ -367,17 +384,34 @@ final class DeviceController {
 
     private func publish(busy: Bool? = nil) {
         snapshot = makeSnapshot(busy: busy ?? snapshot?.busy ?? false)
-        agent.deviceChanged(self)
+        agent.changed(self)
         if let s = snapshot { agent.cache.updateSnapshot(cacheKey, s) }
     }
 
-    static func controlInfos(_ info: StaticInfo) -> [ControlInfo] {
-        let order: [ControlRole] = [.middle, .back, .forward, .gesture, .modeShift, .dpi, .hapticPanel, .scrollLeft, .scrollRight, .other]
-        return info.controls
-            .filter { $0.isDivertable && !$0.isVirtual }
-            .sorted { (order.firstIndex(of: ControlRole(cid: $0.cid)) ?? 99) < (order.firstIndex(of: ControlRole(cid: $1.cid)) ?? 99) }
-            .map { ControlInfo(cid: Int($0.cid), key: controlKey($0.cid), name: controlName($0.cid),
-                               role: ControlRole(cid: $0.cid).rawValue, gestures: $0.supportsRawXY) }
+    /// The buttons that it can hand over itself.
+    private static func ownControls(_ info: StaticInfo) -> [ControlInfo] {
+        info.controls.filter { $0.isDivertable && !$0.isVirtual }.map {
+            ControlInfo(cid: Int($0.cid), key: controlKey($0.cid), name: controlName($0.cid),
+                        role: ControlRole(cid: $0.cid).rawValue, gestures: $0.supportsRawXY)
+        }
+    }
+
+    /// The others, by the number that the system gives them. The right button never is among
+    /// the first kind.
+    private static func tapped(_ info: StaticInfo, buttons: Int) -> [Int] {
+        let all = info.controls.filter { !$0.isVirtual }
+        // It doesn't tell what it has: then the system may know.
+        if all.isEmpty { return buttons >= 5 ? [1, 2, 3, 4] : buttons == 2 ? [1] : [1, 2] }
+        return [1] + [(2, ControlRole.middle), (3, .back), (4, .forward)].filter { _, role in
+            let same = all.filter { ControlRole(cid: $0.cid) == role }
+            return !same.isEmpty && !same.contains(where: \.isDivertable)
+        }.map(\.0)
+    }
+
+    private static func controls(_ info: StaticInfo, buttons: Int) -> [ControlInfo] {
+        let order: [ControlRole] = [.right, .middle, .back, .forward, .gesture, .modeShift, .dpi, .hapticPanel, .scrollLeft, .scrollRight, .other]
+        func place(_ c: ControlInfo) -> Int { ControlRole(rawValue: c.role).flatMap(order.firstIndex) ?? order.count }
+        return (tapped(info, buttons: buttons).map(SystemButton.control) + ownControls(info)).sorted { place($0) < place($1) }
     }
 
     private func makeSnapshot(busy: Bool) -> DeviceSnapshot? {
@@ -392,6 +426,8 @@ final class DeviceController {
                                    defaultValue: info.dpiDefault ?? values.first ?? 0)
             }
         }
+        caps.pointerSpeed = info.dpiRange == nil
+        caps.takeWheel()
         caps.smartShift = info.smartShiftFeature != nil
         caps.smartShiftTorque = info.smartShiftTorque
         caps.smartShiftDefaultThreshold = info.smartShiftDefault
@@ -403,17 +439,28 @@ final class DeviceController {
         caps.hosts = info.hostCount
         caps.hostNamesWritable = info.hostNamesWritable
         caps.haptics = info.haptics
+        caps.waveforms = info.waveforms
         caps.battery = info.battery
-        caps.gestures = info.controls.contains { $0.isDivertable && !$0.isVirtual && $0.supportsRawXY }
-        return DeviceSnapshot(
-            id: info.id, name: info.name, kind: info.kind.rawValue, modelID: info.modelID, unitID: info.unitID,
-            serial: info.serial,
-            firmware: info.firmware.map { FirmwareInfo(kind: Int($0.kind), name: $0.name, version: $0.version) },
-            protocolVersion: info.protocolVersion, connection: connection,
-            online: !isClosed && ready && reachable, busy: busy, battery: battery, capabilities: caps, state: hw,
-            controls: Self.controlInfos(info),
-            features: info.features.map { FeatureInfo(id: Int($0.id), name: featureName($0.id), version: Int($0.version), hidden: $0.isHidden) },
-            activeProfile: profile?.id, error: nil)
+        caps.gestures = true
+        var s = DeviceSnapshot(id: info.id, name: info.name)
+        s.maker = "Logitech"
+        s.kind = info.kind.rawValue
+        s.plain = false
+        s.modelID = info.modelID
+        s.unitID = info.unitID
+        s.serial = info.serial
+        s.firmware = info.firmware.map { FirmwareInfo(kind: Int($0.kind), name: $0.name, version: $0.version) }
+        s.protocolVersion = info.protocolVersion
+        s.connection = connection
+        s.online = !isClosed && ready && reachable
+        s.busy = busy
+        s.battery = battery
+        s.capabilities = caps
+        s.state = hw
+        s.controls = Self.controls(info, buttons: buttons)
+        s.features = info.features.map { FeatureInfo(id: Int($0.id), name: featureName($0.id), version: Int($0.version), hidden: $0.isHidden) }
+        s.activeProfile = profile?.id
+        return s
     }
 
     static func batteryInfo(_ b: Battery) -> BatteryInfo {
@@ -423,9 +470,28 @@ final class DeviceController {
     // MARK: Applying the configuration
 
     /// Applies settings and bindings; repeated calls while one runs are coalesced.
-    func scheduleReconcile(force: Bool = false) {
+    func adapt(force: Bool) {
         if force { reconcileForce = true }
         Task { await self.reconcile(force: false) }
+    }
+
+    /// The right button, and whatever else doesn't come from the mouse itself.
+    var tapPlan: TapPlan {
+        guard let info, isOnline else { return TapPlan() }
+        let act = agent.canPerformActions, numbers = Self.tapped(info, buttons: buttons)
+        var does: [Int: Action] = [:]
+        if act { for n in numbers { does[n] = bindings.buttons[SystemButton.key(n)] } }
+        return TapPlan(buttons: does, wheel: act && info.wheel == nil ? TapPlan.Wheel(settings, turned: performer.turned, smooth: glides) : .asItCame,
+                       told: monitoring ? Set(numbers) : [], dpi: hw.dpi ?? 1000)
+    }
+
+    /// Smooth scrolling is on by itself where the mouse tells more than whole notches.
+    private var glides: Bool { settings.smoothScroll ?? (info?.wheel != nil) }
+
+    func noticed(button: Int) {}
+
+    func listeningChanged() {
+        Task { await self.updateAnalytics() }
     }
 
     private func reconcile(force: Bool) async {
@@ -446,6 +512,7 @@ final class DeviceController {
         } while (reconcileAgain || reconcileForce) && !isClosed
         reconciling = false
         publish()
+        agent.tapChanged()
     }
 
     private func resolveProfile() {
@@ -552,8 +619,11 @@ final class DeviceController {
             hw.thumbwheelDiverted = divert
         }
 
+        if info.dpiRange == nil { agent.plain.speed(of: self, act ? settings.effectivePointerSpeed : 1) }
+
+        let smooth = act && glides
+        hw.smoothScrolling = smooth
         if let w = info.wheel {
-            let smooth = act && settings.effectiveSmoothScroll
             let want = smooth
                 ? WheelReporting(diverted: true, hiRes: true, inverted: false)
                 : WheelReporting(diverted: false, hiRes: false, inverted: w.hasInvert && natural != agent.systemNatural)
@@ -566,17 +636,12 @@ final class DeviceController {
                     Log.error("\(label): cannot set up the wheel: \(error)")
                 }
             }
-            if smooth {
-                if wheelAccel == nil || wheelAccel?.speed != settings.effectiveScrollSpeed
-                    || wheelAccel?.acceleration != settings.effectiveScrollAcceleration {
-                    wheelAccel = WheelAccelerator(unitsPerNotch: w.multiplier, speed: settings.effectiveScrollSpeed,
-                                                  acceleration: settings.effectiveScrollAcceleration)
-                }
-            } else {
-                wheelAccel = nil
-                scroller.stop()
-            }
-            hw.smoothScrolling = smooth
+            // What the mouse reports itself knows nothing of the system's direction.
+            performer.turned = natural
+            performer.glide(unitsPerNotch: smooth ? w.multiplier : nil, settings)
+        } else {
+            performer.turned = natural != agent.systemNatural
+            performer.glide(unitsPerNotch: smooth ? 1 : nil, settings)
         }
 
         if monitoring || !analytics.isEmpty { await updateAnalytics() }
@@ -603,7 +668,7 @@ final class DeviceController {
     func restoreNative() async {
         guard let dev = device, let info, ready, reachable, !isClosed else { return }
         releaseAllHeld()
-        scroller.stop()
+        performer.scroller.stop()
         agent.zoomer.cancel()
         for cid in analytics { try? await dev.setControlAnalytics(cid, enabled: false) }
         analytics = []
@@ -647,7 +712,7 @@ final class DeviceController {
         case FeatureID.hiresWheel:
             switch WheelEvent.decode(function: fn, p) {
             case .movement(let hiRes, _, let delta)?:
-                wheel(hiRes ? Int(delta) : Int(delta) * (info?.wheel?.multiplier ?? 1))
+                performer.roll(hiRes ? Int(delta) : Int(delta) * (info?.wheel?.multiplier ?? 1), time: CACurrentMediaTime())
             case .ratchet(let engaged)?:
                 hw.wheelMode = engaged ? WheelMode.ratchet.rawValue : WheelMode.freeSpin.rawValue
                 publish()
@@ -666,7 +731,7 @@ final class DeviceController {
                 wheelApplied = nil
                 thumbApplied = nil
                 appliedSettings = nil
-                scheduleReconcile(force: true)
+                adapt(force: true)
             }
         default:
             break
@@ -679,7 +744,7 @@ final class DeviceController {
         pressed = now
         for cid in released { release(cid) }
         for cid in newlyPressed { press(cid) }
-        if pressed.isEmpty && bindingsDirty { scheduleReconcile() }
+        if pressed.isEmpty && bindingsDirty { adapt() }
     }
 
     /// What a diverted control without a binding does (it is only diverted while gestures need it).
@@ -706,7 +771,7 @@ final class DeviceController {
         if case .gestures(let set) = action {
             gesture = (cid, GestureTracker(set: set, skipFirst: skipFirstMotion))
         } else {
-            perform(agent.executor.press(action))
+            performer.press(action)
         }
         held[cid] = action
     }
@@ -719,11 +784,11 @@ final class DeviceController {
             if let g = gesture, g.cid == cid {
                 var tracker = g.tracker
                 gesture = nil
-                gestureOutputs(tracker.release(), key: key, set: tracker.set)
-                if tracker.set.mode == .zoom { agent.zoomer.finish() }
+                gestureOutputs(tracker.release(), of: cid, tracker.set)
+                performer.gestureEnded(tracker.set)
             }
         } else {
-            perform(agent.executor.release(action))
+            performer.release(action)
         }
     }
 
@@ -732,25 +797,11 @@ final class DeviceController {
         guard var g = gesture else { return }
         let outputs = g.tracker.motion(dx: dx, dy: dy, dpi: hw.dpi ?? 1000)
         gesture = g
-        if !outputs.isEmpty { gestureOutputs(outputs, key: controlKey(g.cid), set: g.tracker.set) }
+        if !outputs.isEmpty { gestureOutputs(outputs, of: g.cid, g.tracker.set) }
     }
 
-    private func gestureOutputs(_ outputs: [GestureOutput], key: String, set: GestureSet) {
-        for o in outputs {
-            switch o {
-            case .fire(let d):
-                if let id { agent.emitGesture(device: id, control: key, gesture: d.rawValue) }
-                perform(agent.executor.run(set.action(d)))
-            case .click:
-                if let id { agent.emitGesture(device: id, control: key, gesture: "click") }
-                perform(agent.executor.run(set.click))
-            case .scroll(let dx, let dy):
-                scroller.direct(dx: dx, dy: dy)
-            case .magnify(let amount):
-                // Held like fingers on a trackpad: the pinch lasts until the button is released.
-                agent.zoomer.add(amount, idleEnd: 2)
-            }
-        }
+    private func gestureOutputs(_ outputs: [GestureOutput], of cid: UInt16, _ set: GestureSet) {
+        performer.gesture(outputs, of: controlKey(cid), set) { performer.run(Self.nativeAction(cid)) }
     }
 
     private func thumb(_ e: ThumbwheelEvent) {
@@ -778,11 +829,9 @@ final class DeviceController {
             case .scroll(let raw):
                 // Positive reveals content to the right; natural scrolling reverses it.
                 let points = raw * (Tuning.thumbwheelPointsPerTurn / 520)
-                scroller.add(dx: natural ? -points : points, dy: 0)
+                performer.scroller.add(dx: natural ? -points : points, dy: 0)
             case .step(let d):
-                if case .actions(let left, let right, _) = tracker.binding {
-                    perform(agent.executor.run(d == .left ? left : right))
-                }
+                if case .actions(let left, let right, _) = tracker.binding { performer.run(d == .left ? left : right) }
             case .magnify(let amount):
                 // A turn to the right zooms in; the thumb wheel direction setting applies.
                 agent.zoomer.add(amount)
@@ -793,28 +842,13 @@ final class DeviceController {
                     agent.emitButton(device: id, control: "thumbwheel-tap", pressed: true)
                     agent.emitButton(device: id, control: "thumbwheel-tap", pressed: false)
                 }
-                if let a = bindings.thumbwheelTap { perform(agent.executor.run(a)) }
+                if let a = bindings.thumbwheelTap { performer.run(a) }
             }
         }
     }
 
-    private func wheel(_ units: Int) {
-        guard var accel = wheelAccel, units != 0 else { return }
-        let points = accel.points(delta: units, time: CACurrentMediaTime()) * (Tuning.pointsPerNotch / WheelAccelerator.pointsPerNotch)
-        wheelAccel = accel
-        // Rolling away from you scrolls up (reveals what is above) unless scrolling is natural.
-        scroller.add(dx: 0, dy: natural ? points : -points)
-    }
-
-    /// A pinch begins: scrolling that is still gliding would end it right away.
-    func stopScrolling() {
-        scroller.stop()
-    }
-
     private func releaseAllHeld() {
-        for (_, action) in held where !action.isGestures {
-            _ = agent.executor.release(action)
-        }
+        for (_, action) in held where !action.isGestures { performer.release(action) }
         held.removeAll()
         pressed.removeAll()
         gesture = nil
@@ -822,11 +856,10 @@ final class DeviceController {
 
     // MARK: Device operations
 
-    func perform(_ request: DeviceRequest?) {
-        guard let request else { return }
+    func perform(_ request: DeviceRequest) {
         switch request {
         case .scroll(let dx, let dy):
-            scroller.add(dx: dx, dy: dy)
+            performer.scroller.add(dx: dx, dy: dy)
         case .setDPI(let d):
             setUserDPI(d)
         case .shiftDPI(let d):
@@ -864,7 +897,7 @@ final class DeviceController {
                 do {
                     try await dev.writeSmartShift(mode: toFree ? .freeSpin : .ratchet, autoDisengage: nil, torque: nil)
                     self.hw.wheelMode = toFree ? WheelMode.freeSpin.rawValue : WheelMode.ratchet.rawValue
-                    self.agent.osd(symbol: toFree ? "circle.dashed" : "dial.medium", title: toFree ? "Free Spin" : "Ratchet")
+                    self.agent.osd(.wheel, toFree ? "Free wheel" : "In clicks")
                     self.publish()
                 } catch {
                     Log.error("\(self.label): cannot switch the wheel mode: \(error)")
@@ -874,25 +907,18 @@ final class DeviceController {
             guard let id, info?.smartShiftFeature != nil else { return }
             let on = !(hw.smartShiftEnabled ?? true)
             agent.store.update { $0.devices[id]?.settings.smartShift = on }
-            agent.osd(symbol: "bolt.circle", title: on ? "SmartShift On" : "SmartShift Off")
-            scheduleReconcile()
+            agent.osd(.wheel, on ? "Free when you spin it" : "Always in clicks")
+            adapt()
         case .toggleSmoothScroll:
-            guard let id, info?.wheel != nil else { return }
-            let on = !settings.effectiveSmoothScroll
-            agent.store.update { $0.devices[id]?.settings.smoothScroll = on }
-            agent.osd(symbol: "scroll", title: on ? "Smooth Scrolling" : "Classic Scrolling")
-            scheduleReconcile()
+            guard let id else { return }
+            agent.toggleSmooth(id, now: glides)
+            adapt()
         case .toggleScrollDirection:
             guard let id else { return }
-            let toNatural = !natural
-            agent.store.update { $0.devices[id]?.settings.scrollDirection = toNatural ? .natural : .standard }
-            agent.osd(symbol: "arrow.up.arrow.down", title: toNatural ? "Natural Scrolling" : "Standard Scrolling")
-            scheduleReconcile()
+            agent.turnScrolling(id, now: natural)
+            adapt()
         case .showBattery:
-            if let p = battery?.percent {
-                agent.osd(symbol: Self.batterySymbol(battery), title: "\(info?.name ?? "Mouse")  \(p)%",
-                          level: Double(p) / 100)
-            }
+            agent.showBattery(battery, of: title)
         case .switchHost(let h):
             switchHost(h)
         case .nextHost:
@@ -901,12 +927,12 @@ final class DeviceController {
         }
     }
 
-    func setUserDPI(_ value: Int, osd: Bool = true) {
+    private func setUserDPI(_ value: Int) {
         guard let id, info?.dpiRange != nil else { return }
         let v = snapDPI(value)
         agent.store.update { $0.devices[id]?.settings.dpi = v }
-        if osd { agent.osd(symbol: "scope", title: "\(v) DPI") }
-        scheduleReconcile()
+        agent.osd(.speed, "\(v.formatted(.number.locale(Locale(identifier: "en")))) dpi", level: snapshot?.capabilities.dpi?.share(of: v))
+        adapt()
     }
 
     func switchHost(_ host: Int) {
@@ -943,41 +969,17 @@ final class DeviceController {
         if let r = Report(bytes) { handle(r) }
     }
 
+    /// The mouse taps the hand once.
+    func playHaptic(_ name: String) async throws {
+        guard let dev = device, info?.haptics == true else { throw HIDPPError.disconnected }
+        try await dev.playHaptic(name)
+    }
+
     // MARK: Battery
 
-    static func batterySymbol(_ b: BatteryInfo?) -> String {
-        guard let b else { return "battery.0percent" }
-        if b.charging { return "battery.100percent.bolt" }
-        switch b.percent ?? 50 {
-        case ..<13: return "battery.0percent"
-        case ..<38: return "battery.25percent"
-        case ..<63: return "battery.50percent"
-        case ..<88: return "battery.75percent"
-        default: return "battery.100percent"
-        }
-    }
-
     private func checkBattery() {
-        guard let b = battery, let p = b.percent else { return }
-        let threshold = agent.store.config.general.lowBatteryPercent
-        if b.charging || p > threshold + 2 {
-            batteryWarned = false
-            return
+        if lowBattery.warns(battery, below: agent.store.config.general.lowBatteryPercent), let p = battery?.percent {
+            agent.lowBattery(title, percent: p)
         }
-        if p <= threshold && !batteryWarned {
-            batteryWarned = true
-            agent.lowBattery(name: info?.name ?? "Mouse", percent: p)
-        }
-    }
-
-    // MARK: Reacting to the rest of the system
-
-    func configChanged() {
-        scheduleReconcile()
-    }
-
-    func environmentChanged() {
-        // Permissions, pause, frontmost app or the system scroll direction changed.
-        scheduleReconcile()
     }
 }

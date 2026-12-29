@@ -94,27 +94,22 @@ final class InputSynth {
 
     private var cursor: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
-    func mouse(_ button: MouseButton, down: Bool, clickCount: Int = 1) {
+    /// `button`: 0 is the left one, 1 the right one, 2 the wheel, and so on.
+    func mouse(_ button: Int, down: Bool, clickCount: Int = 1) {
         let type: CGEventType
-        let cg: CGMouseButton
         switch button {
-        case .left:
-            type = down ? .leftMouseDown : .leftMouseUp
-            cg = .left
-        case .right:
-            type = down ? .rightMouseDown : .rightMouseUp
-            cg = .right
-        default:
-            type = down ? .otherMouseDown : .otherMouseUp
-            cg = CGMouseButton(rawValue: UInt32(button.number)) ?? .center
+        case 0: type = down ? .leftMouseDown : .leftMouseUp
+        case 1: type = down ? .rightMouseDown : .rightMouseUp
+        default: type = down ? .otherMouseDown : .otherMouseUp
         }
-        guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: cursor, mouseButton: cg) else { return }
+        guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: cursor,
+                              mouseButton: CGMouseButton(rawValue: UInt32(button)) ?? .center) else { return }
         e.setIntegerValueField(.mouseEventClickState, value: Int64(clickCount))
-        e.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.number))
+        e.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
         e.post(tap: .cghidEventTap)
     }
 
-    func click(_ button: MouseButton, count: Int = 1) {
+    func click(_ button: Int, count: Int = 1) {
         for n in 1...max(count, 1) {
             mouse(button, down: true, clickCount: n)
             mouse(button, down: false, clickCount: n)

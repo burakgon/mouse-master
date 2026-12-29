@@ -11,13 +11,15 @@ usage: mmctl <command> [arguments]
   watch                        follow button presses, gestures and changes
   actions                      list built-in actions
   set [--device ID] KEY=VALUE  change a device setting, e.g.
-                                 dpi=1600 smoothScroll=true scrollSpeed=1.2
+                                 dpi=1600 slowDpi=400 pointerSpeed=1.2
+                                 smoothScroll=true scrollSpeed=1.2
                                  scrollDirection=natural|standard|system
                                  smartShift=true smartShiftThreshold=12
                                  wheelMode=ratchet|free-spin thumbwheelInvert=false
+                                 title="Desk mouse"
   bind [--device ID] CONTROL ACTION
-                               CONTROL: middle, back, forward, gesture, mode-shift,
-                               thumbwheel, thumbwheel-tap, cid-xxxx
+                               CONTROL: right, middle, back, forward, gesture, mode-shift,
+                               thumbwheel, thumbwheel-tap, button-6, cid-xxxx
                                ACTION: a built-in id (see actions), "default",
                                "none", "gestures", or JSON
   run ACTION                   perform an action now (built-in id or JSON)
@@ -27,10 +29,13 @@ usage: mmctl <command> [arguments]
   raw [--device ID] HEX        HID++ call: feature index, function, parameters
   inject [--device ID] HEX     feed a report through the event path (testing)
   update [install]             look for a new version on GitHub / install it
+  send JSON                    any request, word for word; prints the answer
   quit                         stop the agent
+
+With --demo it talks to the demo agent, with MOUSE_MASTER_HOME to the one that lives there.
 """
 
-var args = Array(CommandLine.arguments.dropFirst())
+var args = CommandLine.arguments.dropFirst().filter { $0 != "--demo" }
 guard let command = args.first else {
     print(usage)
     exit(1)
@@ -89,9 +94,12 @@ func parseAction(_ text: String) -> Action {
     case "default": return .default
     case "none": return .nothing
     case "gestures": return .gestures(GestureSet())
-    case "pan": return .gestures(GesturePresets.all.first { $0.id == "pan" }!.set)
+    case "pan", "zoom":
+        var set = GestureSet()
+        set.mode = text == "pan" ? .pan : .zoom
+        return .gestures(set)
     default:
-        guard Catalog.action(text) != nil else { fail("unknown action \(text) (see mmctl actions)") }
+        guard Catalog.name(text) != nil else { fail("unknown action \(text) (see mmctl actions)") }
         return .builtin(text)
     }
 }
@@ -115,10 +123,10 @@ case "status":
         for d in s.devices {
             let battery = d.battery?.percent.map { "\($0)%\(d.battery?.charging == true ? " charging" : "")" } ?? "–"
             print("")
-            print("\(d.online ? "●" : "○") \(d.name)  [\(d.id)]  \(d.connection.label)  battery \(battery)\(d.busy ? "  (busy)" : "")")
+            let cfg = s.config.devices[d.id]
+            print("\(d.online ? "●" : "○") \(cfg?.title(of: d.name) ?? d.name)  [\(d.id)]  \(d.connection.label)  battery \(battery)\(d.busy ? "  (busy)" : "")")
             if let e = d.error { print("  error: \(e)") }
             let st = d.state
-            let cfg = s.config.devices[d.id]
             var parts: [String] = []
             if let dpi = st.dpi { parts.append("\(dpi) DPI") }
             if let m = st.wheelMode { parts.append("wheel \(m)") }
@@ -130,11 +138,11 @@ case "status":
             if let p = d.activeProfile, let name = cfg?.profiles.first(where: { $0.id == p })?.name { print("  profile: \(name)") }
             for c in d.controls {
                 let action = cfg?.bindings.buttons[c.key] ?? .default
-                print("  \(c.key.padding(toLength: 12, withPad: " ", startingAt: 0)) \(action.title(role: c.role))")
+                print("  \(c.key.padding(toLength: 12, withPad: " ", startingAt: 0)) \(action.title)")
             }
             if d.capabilities.thumbwheel {
                 let t = cfg?.bindings.thumbwheel ?? .native
-                print("  thumbwheel   \(ThumbwheelPresets.match(t)?.title ?? "Custom actions")")
+                print("  thumbwheel   \(ThumbwheelPresets.name(of: t) ?? "Actions of its own")")
             }
         }
         exit(0)
@@ -147,12 +155,7 @@ case "state":
     }
 
 case "actions":
-    for cat in ActionCategory.allCases {
-        print(cat.rawValue)
-        for a in Catalog.actions where a.category == cat {
-            print("  \(a.id.padding(toLength: 26, withPad: " ", startingAt: 0)) \(a.title)\(a.hint.map { "  \($0)" } ?? "")")
-        }
-    }
+    for a in Catalog.actions { print("\(a.id.padding(toLength: 26, withPad: " ", startingAt: 0)) \(a.name)") }
     exit(0)
 
 case "watch":
@@ -183,6 +186,9 @@ case "set":
             switch k {
             case "dpi": cfg.settings.dpi = Int(v)
             case "dpiPresets": cfg.settings.dpiPresets = v.split(separator: ",").compactMap { Int($0) }
+            case "slowDpi": cfg.settings.slowDpi = Int(v)
+            case "pointerSpeed": cfg.settings.pointerSpeed = Double(v)
+            case "title": cfg.title = v.isEmpty ? nil : v
             case "smoothScroll": cfg.settings.smoothScroll = b
             case "scrollSpeed": cfg.settings.scrollSpeed = Double(v)
             case "scrollAcceleration": cfg.settings.scrollAcceleration = Double(v)
@@ -257,6 +263,13 @@ case "update":
     if install { print("Downloading and installing; the agent restarts when done…") }
     request(IPCRequest(cmd: install ? "install-update" : "check-updates")) { r in
         print(r.text ?? "")
+        exit(0)
+    }
+
+case "send":
+    guard let r = args.first.flatMap({ IPCCoding.decode(IPCRequest.self, Data($0.utf8)) }) else { fail("usage: mmctl send '{\"cmd\":\"…\"}'") }
+    request(r) { reply in
+        printJSON(reply)
         exit(0)
     }
 

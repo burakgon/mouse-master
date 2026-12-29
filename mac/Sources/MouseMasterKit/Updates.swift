@@ -3,7 +3,10 @@ import Foundation
 /// What the agent knows about newer versions. Updates are published as GitHub releases.
 public struct UpdateStatus: Codable, Equatable, Sendable {
     public enum Phase: String, Codable, Sendable {
-        case idle, checking, downloading, installing
+        case idle, checking, downloading
+        /// It is here and checked, and takes over once the window is closed, or when it is asked to.
+        case ready
+        case installing
     }
 
     public var phase: Phase = .idle
@@ -14,11 +17,35 @@ public struct UpdateStatus: Codable, Equatable, Sendable {
     /// Release notes (Markdown) and the release page.
     public var notes: String?
     public var pageURL: String?
-    /// Why the last check or installation failed.
+    /// How much of it is here, from 0 to 1.
+    public var progress = 0.0
+    /// Why the last check or installation failed, in a sentence.
     public var error: String?
-    public var lastChecked: Date?
+    /// In milliseconds since 1970.
+    public var checkedAt: Double?
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey { case phase, latestVersion, available, notes, pageURL, progress, error, checkedAt }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        phase = c.value(.phase, .idle)
+        latestVersion = c.optional(.latestVersion)
+        available = c.value(.available, false)
+        notes = c.optional(.notes)
+        pageURL = c.optional(.pageURL)
+        progress = c.value(.progress, 0)
+        error = c.optional(.error)
+        checkedAt = c.optional(.checkedAt)
+    }
+}
+
+/// When a new version may take over by itself.
+public enum UpdateMoment {
+    /// Nobody should notice that the mouse is as it came for a second: no button is held, and
+    /// mouse and keyboard have been resting for a while.
+    public static func isGood(buttonHeld: Bool, resting seconds: Double) -> Bool { !buttonHeld && seconds >= 8 }
 }
 
 public enum AppVersion {

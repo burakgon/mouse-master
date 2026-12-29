@@ -87,6 +87,27 @@ final class ConfigStore {
     }
 }
 
+/// What is remembered besides the settings.
+@MainActor
+final class MemoryStore {
+    private(set) var now = Memory()
+
+    func load() {
+        if let data = try? Data(contentsOf: MMPaths.memoryURL), let saved = IPCCoding.decode(Memory.self, data) { now = saved }
+    }
+
+    func update(_ change: (inout Memory) -> Void) {
+        let before = now
+        change(&now)
+        guard now != before else { return }
+        do {
+            try IPCCoding.encode(now)?.write(to: MMPaths.memoryURL, options: .atomic)
+        } catch {
+            Log.error("cannot save \(MMPaths.memoryURL.lastPathComponent): \(error)")
+        }
+    }
+}
+
 // MARK: - Frontmost application
 
 @MainActor
@@ -139,21 +160,32 @@ final class PermissionWatcher {
         if !accessibility { startPolling() }
     }
 
-    func promptAccessibility() {
+    /// Asking for it puts Mouse Master on the list in System Settings, and opens the place where
+    /// it is switched on.
+    func askToPress() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: !prompted] as CFDictionary)
         prompted = true
+        openPrivacySettings("Privacy_Accessibility")
+        startPolling()
+    }
+
+    func askToHear() {
+        inputMonitoringNeeded = true
+        _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+        openPrivacySettings("Privacy_ListenEvent")
+        startPolling()
+    }
+
+    /// The question of the system comes first.
+    private func openPrivacySettings(_ place: String) {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(place)") else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { NSWorkspace.shared.open(url) }
     }
 
     /// macOS refused to open a device: remember it, and wait for the user to allow it.
     func markInputMonitoringNeeded() {
         inputMonitoringNeeded = true
-        startPolling()
-    }
-
-    func requestInputMonitoring() {
-        inputMonitoringNeeded = true
-        _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
         startPolling()
     }
 

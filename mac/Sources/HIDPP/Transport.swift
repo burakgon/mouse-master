@@ -22,10 +22,35 @@ public struct ReportSupport: Equatable, Sendable, Codable {
 
     public var isHIDPP: Bool { short || long || veryLong }
 
-    /// Parses a HID report descriptor and records the vendor specific report ids
-    /// used by HID++ (0x10, 0x11, 0x12) and DJ (0x20, 0x21).
+    /// Reads a HID report descriptor and notes the vendor specific report ids used by
+    /// HID++ (0x10, 0x11, 0x12) and DJ (0x20, 0x21).
     public static func parse(descriptor: [UInt8]) -> ReportSupport {
         var support = ReportSupport()
+        ReportDescriptor.walk(descriptor) { item, usagePage in
+            guard item.kind == .global, item.tag == 0x8, usagePage >= 0xFF00 else { return } // report id
+            switch item.value {
+            case 0x10: support.short = true
+            case 0x11: support.long = true
+            case 0x12: support.veryLong = true
+            case 0x20, 0x21: support.dj = true
+            default: break
+            }
+        }
+        return support
+    }
+}
+
+/// A HID report descriptor: a list of short items.
+public enum ReportDescriptor {
+    struct Item {
+        enum Kind: UInt8 { case main, global, local, reserved }
+        var kind: Kind
+        var tag: UInt8
+        var value: UInt32
+    }
+
+    /// Calls `visit` for every item, with the usage page in effect.
+    static func walk(_ descriptor: [UInt8], visit: (Item, _ usagePage: UInt32) -> Void) {
         var usagePage: UInt32 = 0
         var stack: [UInt32] = []
         var i = 0
@@ -33,43 +58,43 @@ public struct ReportSupport: Equatable, Sendable, Codable {
             let prefix = descriptor[i]
             if prefix == 0xFE {
                 // Long item: 0xFE, size, tag, data...
-                guard i + 1 < descriptor.count else { break }
+                guard i + 1 < descriptor.count else { return }
                 i += 3 + Int(descriptor[i + 1])
                 continue
             }
-            let size: Int
-            switch prefix & 0x03 {
-            case 0: size = 0
-            case 1: size = 1
-            case 2: size = 2
-            default: size = 4
-            }
-            if i + 1 + size > descriptor.count { break }
+            let size = [0, 1, 2, 4][Int(prefix & 0x03)]
+            guard i + 1 + size <= descriptor.count else { return }
             var value: UInt32 = 0
             for k in 0..<size { value |= UInt32(descriptor[i + 1 + k]) << (8 * UInt32(k)) }
-            let itemType = (prefix >> 2) & 0x03
-            let tag = prefix >> 4
-            if itemType == 1 { // global
-                switch tag {
+            let item = Item(kind: Item.Kind(rawValue: (prefix >> 2) & 0x03)!, tag: prefix >> 4, value: value)
+            if item.kind == .global {
+                switch item.tag {
                 case 0x0: usagePage = value
-                case 0x8: // report id
-                    if usagePage >= 0xFF00 {
-                        switch value {
-                        case 0x10: support.short = true
-                        case 0x11: support.long = true
-                        case 0x12: support.veryLong = true
-                        case 0x20, 0x21: support.dj = true
-                        default: break
-                        }
-                    }
                 case 0xA: stack.append(usagePage) // push
                 case 0xB: usagePage = stack.popLast() ?? usagePage // pop
                 default: break
                 }
             }
+            visit(item, usagePage)
             i += 1 + size
         }
-        return support
+    }
+
+    /// How many buttons a mouse says it has.
+    public static func buttons(_ descriptor: [UInt8]) -> Int {
+        var most = 0, count = 0, last = 0
+        walk(descriptor) { item, usagePage in
+            switch (item.kind, item.tag) {
+            case (.global, 0x9): count = Int(item.value) // report count
+            case (.local, 0x0), (.local, 0x2): // usage, usage maximum
+                if usagePage == 0x09 { last = max(last, Int(item.value & 0xFFFF)) }
+            case (.main, _):
+                if item.tag == 0x8, usagePage == 0x09, item.value & 1 == 0 { most = max(most, min(last, count)) } // input data
+                last = 0
+            default: break
+            }
+        }
+        return min(most, 32)
     }
 }
 
@@ -78,6 +103,7 @@ public struct HIDDeviceInfo: Sendable {
     public var vendorID: Int
     public var productID: Int
     public var product: String
+    public var manufacturer: String
     public var serial: String
     public var transport: String
     public var locationID: Int
@@ -85,6 +111,8 @@ public struct HIDDeviceInfo: Sendable {
     public var reports: ReportSupport
     public var maxInputReportSize: Int
     public var maxOutputReportSize: Int
+    /// How many buttons its mouse says it has.
+    public var buttons = 0
 
     public struct UsagePair: Sendable, Equatable {
         public var page: Int
@@ -105,6 +133,7 @@ public struct HIDDeviceInfo: Sendable {
         vendorID = int(kIOHIDVendorIDKey)
         productID = int(kIOHIDProductIDKey)
         product = str(kIOHIDProductKey)
+        manufacturer = str(kIOHIDManufacturerKey)
         serial = str(kIOHIDSerialNumberKey)
         transport = str(kIOHIDTransportKey)
         locationID = int(kIOHIDLocationIDKey)
@@ -124,6 +153,7 @@ public struct HIDDeviceInfo: Sendable {
         usagePairs = pairs
         if let data = IOHIDDeviceGetProperty(device, kIOHIDReportDescriptorKey as CFString) as? Data {
             reports = ReportSupport.parse(descriptor: [UInt8](data))
+            buttons = ReportDescriptor.buttons([UInt8](data))
         } else {
             reports = ReportSupport()
         }

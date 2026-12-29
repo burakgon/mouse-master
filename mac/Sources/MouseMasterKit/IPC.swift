@@ -7,20 +7,41 @@ public enum MMPaths {
     public static let agentLabel = "com.burakgon.MouseMaster.Agent"
     public static let agentPlistName = "com.burakgon.MouseMaster.Agent.plist"
 
-    public static var supportDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    /// `--demo`: an agent that only pretends, and a window that shows it. Neither touches a mouse or any setting.
+    public static let isDemo = CommandLine.arguments.contains("--demo")
+
+    /// A home of its own, for tests and pictures: `MOUSE_MASTER_HOME`, or with `--demo` a temporary
+    /// folder. An app that is only for trying things out (`TRY=1 scripts/build.sh`) has one as well.
+    /// Whoever has one leaves the installed Mouse Master alone.
+    public static let ownHome: URL? = {
+        if let path = ProcessInfo.processInfo.environment["MOUSE_MASTER_HOME"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        if isDemo { return FileManager.default.temporaryDirectory.appendingPathComponent("mouse-master-demo", isDirectory: true) }
+        if Bundle.main.bundleIdentifier == appBundleID + ".Try" { return applicationSupport.appendingPathComponent("Mouse Master Try", isDirectory: true) }
+        return nil
+    }()
+
+    private static var applicationSupport: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
-        return base.appendingPathComponent("Mouse Master", isDirectory: true)
     }
+
+    public static var supportDirectory: URL { ownHome ?? applicationSupport.appendingPathComponent("Mouse Master", isDirectory: true) }
 
     public static var configURL: URL { supportDirectory.appendingPathComponent("config.json") }
     public static var deviceCacheURL: URL { supportDirectory.appendingPathComponent("devices.json") }
+    public static var memoryURL: URL { supportDirectory.appendingPathComponent("memory.json") }
     public static var lockPath: String { supportDirectory.appendingPathComponent("agent.lock").path }
 
-    public static var socketPath: String {
-        let p = supportDirectory.appendingPathComponent("agent.sock").path
+    public static var socketPath: String { socketPath(in: supportDirectory) }
+
+    static func socketPath(in directory: URL) -> String {
+        let p = directory.appendingPathComponent("agent.sock").path
+        // A socket's path has room for 103 bytes. A longer one gets a short name of its own.
         if p.utf8.count < 100 { return p }
-        return (NSTemporaryDirectory() as NSString).appendingPathComponent("mouse-master-agent.sock")
+        let mark = p.utf8.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+        return (NSTemporaryDirectory() as NSString).appendingPathComponent("mouse-master-\(String(mark, radix: 36)).sock")
     }
 
     public static func ensureSupportDirectory() {
@@ -65,7 +86,7 @@ public struct IPCMessage: Codable, Sendable {
     public var ok: Bool?
     public var error: String?
     public var text: String?
-    /// "state", "button", "gesture" or "motion".
+    /// "state", "button", "gesture", "motion" or "show".
     public var event: String?
     public var state: AgentState?
     public var device: String?
@@ -74,10 +95,11 @@ public struct IPCMessage: Codable, Sendable {
     public var gesture: String?
     public var dx: Int?
     public var dy: Int?
+    public var name: String?
 
     public init(re: Int? = nil, ok: Bool? = nil, error: String? = nil, text: String? = nil, event: String? = nil,
                 state: AgentState? = nil, device: String? = nil, control: String? = nil, pressed: Bool? = nil,
-                gesture: String? = nil, dx: Int? = nil, dy: Int? = nil) {
+                gesture: String? = nil, dx: Int? = nil, dy: Int? = nil, name: String? = nil) {
         self.re = re
         self.ok = ok
         self.error = error
@@ -90,6 +112,7 @@ public struct IPCMessage: Codable, Sendable {
         self.gesture = gesture
         self.dx = dx
         self.dy = dy
+        self.name = name
     }
 }
 
@@ -169,6 +192,13 @@ public final class LineConnection {
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    /// The process at the other end.
+    public var peerPID: pid_t? {
+        var pid: pid_t = 0
+        var size = socklen_t(MemoryLayout<pid_t>.size)
+        return getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 && pid > 0 ? pid : nil
     }
 
     public func start() {

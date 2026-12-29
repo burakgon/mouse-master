@@ -3,7 +3,7 @@ import MouseMasterKit
 
 /// The background agent: owns the devices and performs the actions. It is the app's own
 /// executable started with `--agent` (by launchd at login), so macOS sees one application,
-/// "Mouse Master", in its permission lists. The settings window is a second instance.
+/// "Mouse Master", in its permission lists. The window is a second instance.
 public enum AgentMain {
     public static func run() -> Never {
         let arguments = CommandLine.arguments
@@ -20,6 +20,8 @@ public enum AgentMain {
             fileLimit.rlim_cur = min(2048, fileLimit.rlim_max)
             setrlimit(RLIMIT_NOFILE, &fileLimit)
         }
+
+        if MMPaths.isDemo { MainActor.assumeIsolated { DemoAgent.run() } }
 
         MainActor.assumeIsolated {
             let app = NSApplication.shared
@@ -70,9 +72,9 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Opening Mouse Master while the agent runs reaches the agent (same application):
-    /// show the settings window.
+    /// show the window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        MainActor.assumeIsolated { Agent.openSettingsApp() }
+        MainActor.assumeIsolated { Agent.shared.openWindow() }
         return false
     }
 

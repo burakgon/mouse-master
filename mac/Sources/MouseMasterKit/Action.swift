@@ -21,17 +21,19 @@ public struct Modifiers: OptionSet, Hashable, Sendable, Codable {
         Self.ordered.filter { contains($0.0) }.map(\.2).joined()
     }
 
+    /// `shift`, `command`, … as they are written down.
+    public var names: [String] {
+        Self.ordered.filter { contains($0.0) }.map(\.1)
+    }
+
     public init(from decoder: Decoder) throws {
         let names = try decoder.singleValueContainer().decode([String].self)
-        var m = Modifiers()
-        for (flag, name, _) in Self.ordered where names.contains(name) { m.insert(flag) }
-        if names.contains("fn") { m.insert(.function) }
-        self = m
+        self.init(Self.ordered.filter { names.contains($0.1) }.map(\.0))
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
-        try c.encode(Self.ordered.filter { contains($0.0) }.map(\.1))
+        try c.encode(names)
     }
 }
 
@@ -47,6 +49,12 @@ public struct KeyCombo: Hashable, Sendable, Codable {
         self.keyCode = keyCode
         self.modifiers = modifiers
         self.display = display
+    }
+
+    /// As it was just pressed. Arrows, F-keys and the like carry fn by themselves.
+    public init(recorded keyCode: Int, held: Modifiers) {
+        let carriesFn = KeyCode.functionFlagKeys.contains(keyCode) || KeyNames.isSpecial(keyCode)
+        self.init(keyCode: keyCode, modifiers: carriesFn ? held.subtracting(.function) : held)
     }
 
     public var label: String {
@@ -69,14 +77,9 @@ public enum MouseButton: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    public var title: String {
-        switch self {
-        case .left: return "Left click"
-        case .right: return "Right click"
-        case .middle: return "Middle click"
-        case .back: return "Back button (button 4)"
-        case .forward: return "Forward button (button 5)"
-        }
+    public init?(number: Int) {
+        guard let b = Self.allCases.first(where: { $0.number == number }) else { return nil }
+        self = b
     }
 }
 
@@ -180,9 +183,27 @@ public enum MacroStep: Hashable, Sendable, Codable {
     case click(MouseButton)
     case delay(Int)
     case command(String)
+    case open(String)
+    case shortcut(String)
     case text(String)
+    case switchHost(Int)
 
-    enum CodingKeys: String, CodingKey { case step, keyCode, modifiers, display, id, button, ms, command, text }
+    /// The same as an action of its own. Waiting isn't one.
+    public var action: Action? {
+        switch self {
+        case .keys(let k): return .keys(k)
+        case .builtin(let id): return .builtin(id)
+        case .click(let b): return .mouse(b)
+        case .delay: return nil
+        case .command(let c): return .command(c)
+        case .open(let t): return .open(t)
+        case .shortcut(let n): return .shortcut(n)
+        case .text(let t): return .text(t)
+        case .switchHost(let h): return .switchHost(h)
+        }
+    }
+
+    enum CodingKeys: String, CodingKey { case step, keyCode, modifiers, display, id, button, ms, command, target, name, text, host }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -195,7 +216,10 @@ public enum MacroStep: Hashable, Sendable, Codable {
         case "click": self = .click(c.value(.button, MouseButton.left))
         case "delay": self = .delay(c.value(.ms, 100))
         case "command": self = .command(try c.decode(String.self, forKey: .command))
+        case "open": self = .open(try c.decode(String.self, forKey: .target))
+        case "shortcut": self = .shortcut(try c.decode(String.self, forKey: .name))
         case "text": self = .text(try c.decode(String.self, forKey: .text))
+        case "switch-host": self = .switchHost(try c.decode(Int.self, forKey: .host))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .step, in: c, debugDescription: "unknown macro step \(other)")
         }
@@ -221,9 +245,18 @@ public enum MacroStep: Hashable, Sendable, Codable {
         case .command(let s):
             try c.encode("command", forKey: .step)
             try c.encode(s, forKey: .command)
+        case .open(let s):
+            try c.encode("open", forKey: .step)
+            try c.encode(s, forKey: .target)
+        case .shortcut(let s):
+            try c.encode("shortcut", forKey: .step)
+            try c.encode(s, forKey: .name)
         case .text(let s):
             try c.encode("text", forKey: .step)
             try c.encode(s, forKey: .text)
+        case .switchHost(let h):
+            try c.encode("switch-host", forKey: .step)
+            try c.encode(h, forKey: .host)
         }
     }
 }
@@ -353,5 +386,22 @@ extension KeyedDecodingContainer {
 
     func optional<T: Decodable>(_ key: Key) -> T? {
         (try? decodeIfPresent(T.self, forKey: key)) ?? nil
+    }
+
+    /// One entry that nobody understands doesn't take the others with it.
+    func entries<T: Decodable>(_ key: Key) -> [String: T] {
+        value(key, [String: Lenient<T>]()).compactMapValues(\.value)
+    }
+
+    func entries<T: Decodable>(_ key: Key) -> [T] {
+        value(key, [Lenient<T>]()).compactMap(\.value)
+    }
+}
+
+private struct Lenient<T: Decodable>: Decodable {
+    let value: T?
+
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
     }
 }
