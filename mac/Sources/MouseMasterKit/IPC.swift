@@ -52,7 +52,8 @@ public enum MMPaths {
 
 /// A request from a client (the app or mmctl) to the agent.
 public struct IPCRequest: Codable, Sendable {
-    public var id: Int
+    /// The answer comes back with it.
+    public var id: Int?
     public var cmd: String
     public var device: String?
     public var deviceConfig: DeviceConfig?
@@ -63,7 +64,7 @@ public struct IPCRequest: Codable, Sendable {
     public var flag: Bool?
     public var hex: String?
 
-    public init(id: Int = 0, cmd: String, device: String? = nil, deviceConfig: DeviceConfig? = nil,
+    public init(id: Int? = nil, cmd: String, device: String? = nil, deviceConfig: DeviceConfig? = nil,
                 general: General? = nil, host: Int? = nil, name: String? = nil, action: Action? = nil,
                 flag: Bool? = nil, hex: String? = nil) {
         self.id = id
@@ -435,9 +436,9 @@ public final class AgentConnection {
             return
         }
         var r = request
-        r.id = nextID
         nextID += 1
-        if let reply { replies[r.id] = reply }
+        r.id = nextID
+        if let reply { replies[nextID] = reply }
         if let data = IPCCoding.encode(r) { connection.send(data) }
     }
 

@@ -36,10 +36,7 @@ final class AgentLink {
         default:
             break
         }
-        guard let line else {
-            reply(["ok": false, "error": "Mouse Master isn’t running in the background yet."])
-            return onGone()
-        }
+        guard let line else { return reply(["ok": false, "error": "Mouse Master isn’t running in the background yet."]) }
         request["id"] = next
         guard let data = try? JSONSerialization.data(withJSONObject: request, options: .withoutEscapingSlashes) else {
             return reply(["ok": false, "error": "That wasn’t understood."])
@@ -64,7 +61,7 @@ final class AgentLink {
         guard let fd = connectUnixSocket(MMPaths.socketPath) else {
             if attempts == 0 {
                 AgentLauncher.ensureRunning()
-            } else if attempts == 12 || attempts % 80 == 0 {
+            } else if attempts > 0, attempts == 12 || attempts % 80 == 0 {
                 AgentLauncher.reregister()
             }
             attempts += 1
@@ -101,8 +98,8 @@ final class AgentLink {
         answers = [:]
         for answer in open { answer(["ok": false, "error": "Mouse Master has just stopped in the background."]) }
         onGone()
-        // It may be on its way back already: after an update, say.
-        attempts = 1
+        // It may be on its way back by itself, so it isn't started at once.
+        attempts = -3
         connect()
     }
 }

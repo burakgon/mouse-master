@@ -222,7 +222,8 @@ final class WindowHost: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var told: [Bool]?
 
     private func tellWindow() {
-        let now = [window.isKeyWindow, window.occlusionState.contains(.visible)]
+        // For pictures of a window behind others the page goes on as if it could be seen.
+        let now = [window.isKeyWindow, inBackground || window.occlusionState.contains(.visible)]
         guard isReady, now != told else { return }
         told = now
         push(["event": "window", "active": now[0], "visible": now[1]])
