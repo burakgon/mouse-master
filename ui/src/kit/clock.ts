@@ -2,7 +2,10 @@
 // picture (`?film`), so that every movement can be looked at the way an animator does.
 
 type Step = (dt: number, now: number) => boolean | void;
-export const FILM = new URLSearchParams(location.search).has('film');
+const asks = new URLSearchParams(location.search);
+export const FILM = asks.has('film');
+/** Nothing is drawn (`?blind`): for tests on computers that have nothing to draw with. */
+export const BLIND = asks.has('blind');
 const less = matchMedia('(prefers-reduced-motion: reduce)');
 /** Whoever asks for less motion gets light that fades, and everything else is where it belongs at once. */
 export const calm = () => less.matches;
@@ -29,6 +32,8 @@ function loop(ts: number) {
   pass(dt);
   frame = live.size ? requestAnimationFrame(loop) : 0;
 }
+/** The time just now, also while nothing moves. */
+export const time = () => (FILM ? t : performance.now());
 /** Calls `f` for each picture until it says `false`. Asking twice is asking once. */
 export function run(f: Step) {
   live.add(f);

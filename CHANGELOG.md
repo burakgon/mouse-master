@@ -1,38 +1,68 @@
-# Changelog
+# What is new
 
-## Unreleased
+Mouse Master for Mac and Linux. The app shows the same under *Settings › What is new*, and so does the page of each
+[release](https://github.com/burakgon/mouse-master/releases).
 
-- Installing an update no longer pauses the mouse while Mouse Master checks the download's
-  signature.
+## [2.0.0] - 2026-12-30
 
-## 1.1.0
+One app for the Mac and for Linux, for every mouse there is, with a window that is made of light and glass.
 
-- Updates from GitHub. Mouse Master looks for a new version a few times a day (Settings ›
-  Updates turns this off) and offers to install it: from a notification, the menu bar, Settings › Updates or `mmctl update`. It installs
-  only an app signed by the same developer, then restarts by itself and reopens its window.
-- Signed with Developer ID and notarized: the download opens without warnings, and macOS keeps
-  the Accessibility and Input Monitoring permissions across updates.
-- Updating no longer leaves a "Mouse Master quit unexpectedly" report behind. launchd killed the
-  first start of every new build because it did not recognise the signature.
-- Smooth zoom starts at once in Chromium browsers (Chrome, Brave, Edge, Vivaldi, Opera, Arc).
-  They ignore the start of every pinch, up to half the page size; the pinch now opens with one
-  step they swallow, so zooming no longer waits for a third of a turn of the thumb wheel.
-- Scrolling right after zooming no longer stalls. The pinch ends the moment the thumb wheel
-  stops or anything scrolls, instead of a quarter second later (Chromium ignored scrolling that
-  began during the pinch until the wheel rested).
+### Every mouse
 
-## 1.0.0
+- Any mouse works, whoever has made it, with a cable, a receiver or Bluetooth. Connect it, and it is there with its buttons, its wheel and its pointer.
+- What only some of them can do is still there for those that can: the free wheel, the thumb wheel, haptics, several computers, their own speeds and the battery.
+- Every mouse can have a name of its own. Press the large one on the desk, and write.
 
-The first release.
+### A window made of light
 
-- Remap every button of Logitech HID++ mice to built-in actions, keyboard shortcuts, apps, files,
-  websites, Shortcuts, shell commands, typed text and macros.
-- Gestures on every button that reports motion, with pan and zoom modes and presets.
-- Smooth, high-resolution scrolling with speed, acceleration and a scroll direction of its own.
-- Smooth pinch zoom, sideways scrolling and custom actions on the thumb wheel; tap actions.
-- Pointer speed, precision mode, SmartShift, ratchet and free spin, ratchet force.
-- Per-app setups that follow the frontmost app.
-- Easy-Switch: see, rename and switch computers.
-- Battery in the menu bar, low battery notifications and an on-screen display.
-- Bluetooth and Logi Bolt, Unifying and Lightspeed receivers.
+- Your mouse lies there in glass, and the pointer is the light. Press a button on the real one, and what it does comes out of it in words.
+- All your mice are in one list at the top. Everything there is to set about one of them is in a few words at the bottom.
+- There is nothing to save, and ⌘ Z or Ctrl Z takes back whatever you have changed.
+
+### More for every button
+
+- Hold any button and move the mouse: up, down, left and right do four different things. That works with the right button too, on every mouse.
+- Several things in a row, with pauses between them, are put together like beads on a string.
+- Every app can have a setup of its own, and *Set it up for me* fills in what suits it. While you look at an app the light has its colour.
+
+### Updates
+
+- New versions come by themselves while the window is closed, and nothing is put in place that isn't signed by us. *Settings › Update by itself* turns that off.
+- After an update the window says so, and this page tells what is new.
+
+### On a Mac
+
+- Everything you have set in 1.1 is still there.
+- An update no longer makes the mouse pause while its signature is checked.
+
+### On Linux
+
+- One file for every distribution. Open it once, and Mouse Master settles in: it is in the menu, starts at login and keeps itself up to date.
+- Everything you have set in 0.1 is still there. If you have built that version from its source code, the first start says how to remove it.
+
+### Made by BGN Research
+
+- Mouse Master is free, its source code is open, and there is no trap. The two who look into the mouse hole when no mouse is there are from [BGN Research](https://bgnresearch.com), like the rest of it.
+
+## [1.1.0] - 2026-11-01
+
+### On a Mac
+
+- Updates from GitHub. Mouse Master looks for a new version a few times a day, and installs only an app that is signed by the same developer.
+- Signed with Developer ID and notarized: the download opens without warnings, and macOS keeps what you have allowed across updates.
+- Smooth zoom starts at once in Chrome, Brave, Edge, Vivaldi, Opera and Arc.
+- Scrolling right after zooming no longer stalls.
+
+## [1.0.0] - 2026-10-31
+
+### On a Mac
+
+- The first release: every button of a Logitech mouse does what you want, with gestures, setups for each app, smooth scrolling, a thumb wheel that zooms, and Easy-Switch.
 - `mmctl`, a command line client.
+
+## [0.1.0] - 2026-10-20
+
+### On Linux
+
+- The first release: button remapping, gestures, profiles for each app on KDE Plasma, Hyprland and Sway, pointer speed, SmartShift, the thumb wheel, Easy-Switch and haptics.
+- `mouse-masterctl`, a command line client, with `doctor` for when something is wrong.

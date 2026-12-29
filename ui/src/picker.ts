@@ -3,11 +3,11 @@
 // the pointer or with the wheel, sees the large glass flow from one to the next.
 import type { Drips } from './drips';
 import type { Glass } from './glass/glass';
-import { calm } from './kit/clock';
+import { calm, time } from './kit/clock';
 import { h, mini } from './kit/dom';
 import { clamp, mix, smooth, Spring, type Feel } from './kit/spring';
 import { ICON } from './icons';
-import { named, ones, shelf, type State } from './data/store';
+import { named, type State } from './data/store';
 import type { Mouse } from './data/mice';
 import { lookOf } from './glass/shapes';
 import { Lens } from './ui/lens';
@@ -16,24 +16,23 @@ export interface Ears {
   /** The glass opens, and it closes without anything chosen. */
   opens(): void;
   shuts(): void;
-  /** The light goes to this one, or to the sign for another one (`new`). */
+  /** The light goes to this one. */
   over(id: string): void;
   /** This one, whose picture is there in px. */
   pick(id: string, at: [number, number]): void;
-  adds(): void;
   settings(): void;
 }
-/** In px: a line, a word above some of them, the edge around all of them, how wide they are, and how high the bar is. */
-const [ROW, CAP, PAD, WIDE, HIGH] = [42, 28, 8, 316, 36];
+/** In px: a line, the words below them, the edge around all of them, how wide they are, and how high the bar is. */
+const [ROW, CAP, PAD, WIDE, HIGH] = [42, 34, 8, 316, 36];
 const POURS: Feel = [17, 0.76];
 const SPREADS: Feel = [23, 0.82];
 const GATHERS: Feel = [24, 1];
 const DOWN = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6.3 8 10.1l3.8-3.8"/></svg>';
 /** How long it still goes on; or, where that is not known, how it is connected, if it is. */
-const charge = (m: Mouse, s: State) =>
-  s.near.includes(m.id) ? h('span.charge.far', null, 'Not connected') : m.battery === null ? (m.id !== 'mine' ? h('span.charge', null, m.link) : null) : h('span.charge', null, `${m.battery}%`, h('i', { class: m.battery <= 15 ? 'low' : '', style: { '--full': String(m.battery / 100) } }, h('u')));
+const charge = (m: Mouse) =>
+  !m.here ? h('span.charge.far', null, 'Not connected') : m.battery === null ? h('span.charge', null, m.link) : h('span.charge', null, `${m.battery}%`, h('i', { class: m.battery <= 15 ? 'low' : '', style: { '--full': String(m.battery / 100) } }, h('u')));
 
-/** Its glass, seen from far away: dark, and with light in it. Those that a hand has found look like the plain ones. */
+/** Its glass, seen from far away: dark, and with light in it. */
 const small = (m: Mouse, lit: boolean) => {
   const key = lookOf(m.shape.key!);
   return h(lit ? 'img.lit' : 'img', { src: mini(lit ? `${key}-lit` : key), alt: '', width: 48, height: 48, draggable: false });
@@ -51,9 +50,9 @@ export class Picker {
   private h_ = new Spring(HIGH, POURS);
   /** The lines, and the one whose name goes up and down between the bar and the list. */
   private rows: HTMLElement[] = [];
-  /** Where each of them begins, in px; the word above those that are only here to be tried; and where all of it ends. */
+  /** Where each of them begins, in px; what is said below them, and where; and where all of it ends. */
   private tops: number[] = [];
-  private cap: [HTMLElement, number] | null = null;
+  private cap: [HTMLElement, number] = [h('p', null, 'Connect another one, and it is here'), 0];
   private end = 0;
   private cur: HTMLElement | null = null;
   private way: [number, number] = [0, 0];
@@ -67,7 +66,7 @@ export class Picker {
   constructor(
     private glass: Glass,
     private drips: Drips,
-    private ears: Ears,
+    readonly ears: Ears,
   ) {
     const { panes } = glass;
     (panes[3].is = panes[5].is = 3), (this.lens = new Lens(panes[4], 12, 0.05));
@@ -76,7 +75,7 @@ export class Picker {
     this.now.addEventListener('pointerdown', (e) => {
       if (e.button) return;
       e.preventDefault();
-      down = [e.clientX, e.clientY, performance.now()];
+      down = [e.clientX, e.clientY, time()];
       this.go(!this.open);
     });
     // The keyboard presses it without a pointer.
@@ -90,17 +89,17 @@ export class Picker {
     addEventListener('pointerup', (e) => {
       const at = down;
       down = null;
-      if (!at || !this.open || performance.now() - at[2] < 260 || Math.hypot(e.clientX - at[0], e.clientY - at[1]) < 12) return;
+      if (!at || !this.open || time() - at[2] < 260 || Math.hypot(e.clientX - at[0], e.clientY - at[1]) < 12) return;
       const id = (document.elementFromPoint(e.clientX, e.clientY) as Element | null)?.closest<HTMLElement>('.one')?.dataset.id;
       if (id) this.pick(id);
     });
-    addEventListener('pointerdown', (e) => this.open && !this.frame.contains(e.target as Node) && (this.go(false), (this.closed = performance.now())), true);
+    addEventListener('pointerdown', (e) => this.open && !this.frame.contains(e.target as Node) && (this.go(false), (this.closed = time())), true);
     addEventListener('blur', () => this.go(false));
     addEventListener('keydown', (e) => this.key(e), true);
   }
   /** A press that has only closed the list means nothing else. */
   get busy() {
-    return this.open || performance.now() - this.closed < 400;
+    return this.open || time() - this.closed < 400;
   }
   /** Where one of them is, in px; as long as the list is not open, where the name is. */
   at(id: string): [number, number] {
@@ -119,38 +118,38 @@ export class Picker {
     return Math.min(this.end, innerHeight - this.bar.y - 12);
   }
   show(s: State, there: boolean) {
-    const all = shelf(s);
-    const list = all.map((m) => m.id + m.shape.key + m.battery + ones(m.id, s) + s.near.includes(m.id)).join();
+    const all = s.mice;
+    const list = all.map((m) => [m.id, m.shape.key, m.battery, m.charging, m.here].join()).join();
     if (list !== this.was) {
       this.was = list;
       const line = (id: string, ...what: (Node | null)[]) => h('button.one', { type: 'button', role: 'option', tabindex: -1, 'data-id': id, onclick: () => this.pick(id) }, what);
-      this.rows = [...all.map((m) => line(m.id, h('span.pic', null, small(m, false), small(m, true)), h('b'), charge(m, s))), line('new', h('span.pic', null, h('i', { html: ICON.plus })), h('b', null, 'Add a mouse'))];
-      // Whoever sees their own mice there knows which ones are only here to be tried.
-      const other = all.some((m) => ones(m.id, s)) ? all.findIndex((m) => !ones(m.id, s)) : -1;
-      this.cap = other < 0 ? null : [h('p', null, 'Only to try'), PAD + other * ROW];
-      this.tops = this.rows.map((_, i) => PAD + i * ROW + (this.cap && i >= other ? CAP : 0));
-      this.end = this.tops[this.tops.length - 1] + ROW + PAD;
-      this.list.replaceChildren(...this.rows);
-      if (this.cap) this.rows[other].before(this.cap[0]);
+      this.rows = all.map((m) => line(m.id, h('span.pic', null, small(m, false), small(m, true)), h('b'), charge(m)));
+      this.tops = this.rows.map((_, i) => PAD + i * ROW);
+      this.cap[1] = PAD + all.length * ROW;
+      this.end = this.cap[1] + CAP + PAD;
+      this.list.replaceChildren(...this.rows, this.cap[0]);
     }
     all.forEach((m, i) => {
       const b = this.rows[i].querySelector('b')!;
       if (b.textContent !== named(m, s)) b.textContent = named(m, s);
     });
     const m = all.find((x) => x.id === s.mouse);
-    this.name.textContent = m ? named(m, s) : 'Another mouse';
-    this.now.replaceChildren(...[this.name, m && (m.battery !== null || s.near.includes(m.id)) ? charge(m, s) : null, h('i', { html: DOWN })].filter((x) => !!x));
+    this.name.textContent = m ? named(m, s) : 'No mouse';
+    this.now.replaceChildren(...[this.name, m && (m.battery !== null || !m.here) ? charge(m) : null, m ? h('i', { html: DOWN }) : null].filter((x) => !!x));
+    (this.now as HTMLButtonElement).disabled = !m;
     this.now.setAttribute('aria-label', `${this.name.textContent}. Choose another mouse`);
-    this.head(m?.id ?? 'new');
+    this.head(m?.id ?? null);
     if (!this.open) this.mark(s.mouse);
-    this.gear.classList.toggle('on', s.at === 'settings');
+    this.gear.classList.toggle('on', s.at === 'settings' || s.at === 'news');
+    // A little light: there is something new to be had, or to be read.
+    this.gear.classList.toggle('shines', s.update?.phase === 'ready' || (!!s.news && s.at !== 'news'));
     this.el.classList.toggle('there', there), (this.el.inert = !there);
     for (const o of this.on) calm() ? o.jump(there ? 1 : 0) : o.go(there ? 1 : 0);
     this.measure();
     this.glass.wake();
   }
   /** This is the line whose name is at the top. */
-  private head(id: string) {
+  private head(id: string | null) {
     this.cur?.classList.remove('cur');
     this.cur = this.rows.find((r) => r.dataset.id === id) ?? null;
     this.cur?.classList.add('cur');
@@ -166,7 +165,7 @@ export class Picker {
     if (this.open) this.h_.go(this.tall), (this.list.style.maxHeight = `${this.tall}px`);
   }
   go(open: boolean, quiet = false) {
-    if (open === this.open) return;
+    if (open === this.open || (open && !this.rows.length)) return;
     this.open = open;
     this.now.setAttribute('aria-expanded', String(open));
     (this.rolled = 0), this.frame.classList.toggle('open', open), this.frame.classList.add('moves');
@@ -203,7 +202,8 @@ export class Picker {
   }
   private next(by: number) {
     const i = this.rows.findIndex((r) => r.dataset.id === this.lit);
-    this.light(this.rows[clamp(i + by, 0, this.rows.length - 1)].dataset.id!);
+    const to = this.rows[clamp(i + by, 0, this.rows.length - 1)];
+    if (to) this.light(to.dataset.id!);
   }
   private key(e: KeyboardEvent) {
     if (!this.open) return;
@@ -215,7 +215,6 @@ export class Picker {
     e.preventDefault(), e.stopPropagation();
   }
   pick(id: string) {
-    if (id === 'new') return this.go(false, true), this.ears.adds();
     const at = this.at(id);
     this.go(false, true);
     this.ears.pick(id, at);
@@ -246,7 +245,7 @@ export class Picker {
       const cur = this.cur ? this.rows.indexOf(this.cur) : -1;
       const name = lies(cur) + this.way[1] * (1 - q);
       this.rows.forEach((el, i) => el.style.setProperty('--p', (smooth(0, 1, (high - lies(i) - 6) / (ROW * 1.1)) * (i < cur ? smooth(0.42, 0.95, (name - lies(i)) / ROW) : 1)).toFixed(3)));
-      this.cap?.[0].style.setProperty('--p', smooth(0, 1, (high - this.cap[1] - 6) / (ROW * 1.1)).toFixed(3));
+      this.cap[0].style.setProperty('--p', smooth(0, 1, (high - this.cap[1] - 6) / (CAP * 1.1)).toFixed(3));
       this.cur?.style.setProperty('--x', `${(this.way[0] * (1 - q)).toFixed(2)}px`), this.cur?.style.setProperty('--y', `${(this.way[1] * (1 - q)).toFixed(2)}px`);
     } else if (this.frame.classList.contains('moves')) this.frame.classList.remove('moves');
     if (this.lens.step(dt)) busy = true;

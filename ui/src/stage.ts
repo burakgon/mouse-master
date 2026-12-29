@@ -22,7 +22,16 @@ export class Stage {
   room: Room = { x: 0, y: 0, w: 1, h: 1, behind: 0 };
   pose: Pose = { kind: 'whole' };
   /** What is written now. */
-  word = '';
+  get word() {
+    return this.is;
+  }
+  set word(text) {
+    this.is = text;
+    if (text) this.wrote(text);
+  }
+  private is = '';
+  /** It is told to those who can't see it, too. */
+  wrote: (text: string) => void = () => {};
   private wordY = 0;
   private follows = false;
   constructor(readonly glass: Glass) {}
@@ -158,7 +167,7 @@ export class Stage {
   /** The hand holds the lamp there. */
   hold(px: number, py: number) {
     const { glass: g } = this;
-    if (!this.follows) (this.follows = true), (g.lampX.feel = g.lampY.feel = [18, 1]), setTimeout(() => this.follows && (g.lampX.feel = g.lampY.feel = FOLLOW), 260);
+    if (!this.follows) (this.follows = true), (g.lampX.feel = g.lampY.feel = [18, 1]), after(260, () => this.follows && (g.lampX.feel = g.lampY.feel = FOLLOW));
     g.hold(px, py);
     // What is in the glass follows it too, as far as it can; but where something is being set it stays.
     if (this.runs) return;

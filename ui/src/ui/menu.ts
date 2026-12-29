@@ -1,9 +1,11 @@
 // A small sheet that comes out of what was pressed.
+import { after } from '../kit/clock';
 import { h } from '../kit/dom';
 
 export interface Item {
   label: string;
-  image?: string;
+  /** A picture; it may come a little later. */
+  image?: HTMLImageElement;
   sign?: string;
   hint?: string;
   run(): void;
@@ -14,7 +16,7 @@ export function menu(from: HTMLElement, items: Item[], looks = '') {
   open?.();
   const r = from.getBoundingClientRect();
   const back = document.activeElement as HTMLElement | null;
-  const rows = items.map((x) => h('button', { type: 'button', role: 'menuitem', onclick: () => (shut(), x.run()) }, x.image ? h('img', { src: x.image, alt: '', width: 20, height: 20 }) : x.sign ? h('i', { html: x.sign }) : null, h('span', null, x.label), x.hint ? h('kbd', null, x.hint) : null));
+  const rows = items.map((x) => h('button', { type: 'button', role: 'menuitem', onclick: () => (shut(), x.run()) }, x.image ? x.image : x.sign ? h('i', { html: x.sign }) : null, h('span', null, x.label), x.hint ? h('kbd', null, x.hint) : null));
   const plain = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const input = looks && items.length > 7 ? h<HTMLInputElement>('input', { type: 'text', placeholder: looks, spellcheck: false, autocomplete: 'off', 'aria-label': looks, oninput: () => rows.forEach((b, i) => (b.hidden = !plain(items[i].label).includes(plain(input!.value.trim())))) }) : null;
   const el = h('div.menu', { role: 'menu', 'data-ui': '' }, input ? h('label.looks', null, input) : null, rows);
@@ -42,7 +44,7 @@ export function menu(from: HTMLElement, items: Item[], looks = '') {
     removeEventListener('pointerdown', away, true);
     removeEventListener('keydown', keys, true);
     el.classList.add('old');
-    setTimeout(() => el.remove(), 130);
+    after(130, () => el.remove());
   };
   open = shut;
   input?.focus({ preventScroll: true });

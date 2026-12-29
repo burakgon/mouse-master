@@ -144,7 +144,7 @@ Object.assign(JOB, {
   newer: disc + l('M10 13.6V6.6M6.9 9.5 10 6.4l3.1 3.1', 'm-up'),
   meet: r(6, 3, 8, 14, 4, 'm-right') + l('M3.4 7.2 1.6 10l1.8 2.8M16.6 7.2 18.4 10l-1.8 2.8', 'behind', 1.8),
 });
-const SAME: Record<string, string> = { 'dial-steps': 'zoom-in', 'dial-native': 'dial-side', 'dial-two': 'dial-side',  'dial-volume': 'volume-up', 'dial-brightness': 'brightness-up', 'dial-tracks': 'next-track', 'dial-zoom': 'zoom-in', 'dial-tabs': 'next-tab', 'dial-spaces': 'space-right', 'dial-undo': 'undo' };
+const SAME: Record<string, string> = { dpi: 'dpi-cycle', kept: 'shortcut', 'dial-steps': 'zoom-in', 'dial-native': 'dial-side', 'dial-two': 'dial-side',  'dial-volume': 'volume-up', 'dial-brightness': 'brightness-up', 'dial-tracks': 'next-track', 'dial-zoom': 'zoom-in', 'dial-tabs': 'next-tab', 'dial-spaces': 'space-right', 'dial-undo': 'undo' };
 /** The sign of a job. */
 export const job = (id: string | undefined, size = 20) => {
   const k = (id ?? 'nothing').split('|')[0];

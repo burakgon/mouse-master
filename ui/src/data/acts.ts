@@ -16,7 +16,7 @@ export interface Act {
   also?: string;
   only?: Os;
   /** It asks for something first. */
-  asks?: 'keys' | 'text' | 'open' | 'run' | 'several';
+  asks?: 'keys' | 'text' | 'open' | 'run' | 'shortcut' | 'several';
   needs?: Skill;
   /** It only makes sense between two others. */
   step?: boolean;
@@ -27,7 +27,6 @@ const linux = 'linux' as const;
 
 export const ACTS: Act[] = [
   a('dial-side', 'Scroll sideways', 'Turning', { dial: true, also: 'horizontal smooth' }),
-  a('dial-scroll', 'Scroll', 'Turning', { dial: true, also: 'wheel page' }),
   a('dial-zoom', 'Zoom', 'Turning', { dial: true, also: 'smooth bigger smaller' }),
   a('dial-steps', 'Zoom in steps', 'Turning', { dial: true, keys: '⌘ +  ⌘ −', lkeys: 'Ctrl +  Ctrl −', also: 'bigger smaller' }),
   a('dial-volume', 'Volume', 'Turning', { dial: true, also: 'sound loud quiet' }),
@@ -42,10 +41,11 @@ export const ACTS: Act[] = [
   a('keys', 'Press keys', 'Your own', { asks: 'keys', also: 'keyboard shortcut hotkey' }),
   a('open', 'Open something', 'Your own', { asks: 'open', also: 'launch app file website link' }),
   a('text', 'Type text', 'Your own', { asks: 'text', also: 'write snippet' }),
-  a('shortcut', 'Run a shortcut', 'Your own', { asks: 'run', only: mac, also: 'shortcuts automation' }),
+  a('shortcut', 'Run a shortcut', 'Your own', { asks: 'shortcut', only: mac, also: 'shortcuts automation' }),
   a('command', 'Run a command', 'Your own', { asks: 'run', also: 'shell script terminal' }),
   a('several', 'Several in a row', 'Your own', { asks: 'several', also: 'macro sequence steps multiple chain one after the other' }),
   a('wait', 'Wait a moment', 'Your own', { step: true, also: 'pause delay' }),
+  a('kept', 'Something of your own', 'Your own', { step: true }),
 
   a('mission-control', 'Mission Control', 'Desktops', { linux: 'Overview', also: 'all windows expose' }),
   a('app-expose', 'Windows of this app', 'Desktops', { also: 'app expose present' }),
@@ -145,6 +145,7 @@ export const ACTS: Act[] = [
   a('scroll-right', 'Scroll right', 'Clicks and scrolling', { also: 'wheel sideways' }),
 
   a('precise', 'Slow pointer', 'The mouse itself', { needs: 'speed', also: 'precision sniper exact dpi shift while held' }),
+  a('dpi', 'One speed', 'The mouse itself', { needs: 'speed', also: 'dpi pointer set' }),
   a('dpi-cycle', 'Next speed', 'The mouse itself', { needs: 'speed', also: 'dpi pointer cycle faster slower' }),
   a('dpi-up', 'Faster pointer', 'The mouse itself', { needs: 'speed', also: 'dpi speed up' }),
   a('dpi-down', 'Slower pointer', 'The mouse itself', { needs: 'speed', also: 'dpi speed down' }),
@@ -160,28 +161,50 @@ export const ACTS: Act[] = [
 ];
 export const ACT = new Map(ACTS.map((x) => [x.id, x]));
 const GROUPS: Group[] = ['Your own', 'Desktops', 'Getting around', 'Editing', 'Tabs', 'Zoom', 'Windows and apps', 'Music and screen', 'System', 'Clicks and scrolling', 'The mouse itself', 'Turning'];
+/** Behind what is shown stands what is meant, wherever that is not the same: `keys|⌘C`, and then which keys those are. */
+export const SEP = '\u001f';
 /** What a computer is called that the mouse can go to: whoever keeps their names says so. */
 export const called = { computer: (n: number) => `computer ${n}` };
+/** What the apps are called, by what the system calls them; and who can say it. */
+export const titles = { of: new Map<string, string>(), asks: (): void => {} };
+/** An app by its name, a file by what it is called, a page by where it is. */
+export function shown(target: string): string {
+  if (/^https?:/.test(target)) return target.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+  const known = titles.of.get(target.toLowerCase());
+  if (known) return known;
+  if (!target.includes('/')) titles.asks();
+  return (target.split('/').filter(Boolean).pop() ?? target).replace(/\.(app|desktop)$/, '');
+}
 export const nameOf = (id: string | undefined, os: Os): string => {
   const x = id ? ACT.get(id.split('|')[0]) : undefined;
   if (!x) return '';
-  const own = id!.includes('|') ? id!.slice(id!.indexOf('|') + 1) : '';
+  const own = id!.includes('|') ? id!.slice(id!.indexOf('|') + 1).split(SEP)[0] : '';
+  if (own && x.id === 'dpi') return `${(+own).toLocaleString('en')} dpi`;
   if (own && x.id === 'host') return `Go to ${called.computer(+own)}`;
+  if (own && x.id === 'open') return `Open ${shown(own)}`;
   if (own && x.id === 'wait') return `Wait ${+own / 1000} s`;
   if (own && x.id === 'several') {
     const all = doings(id);
     const [one, two] = all.map((s) => nameOf(s, os));
     return all.length > 2 ? `${one} and ${all.length - 1} more` : two ? `${one}, ${two}` : (one ?? x.name);
   }
-  return own ? (x.asks === 'text' ? `Type “${own}”` : x.asks === 'open' ? `Open ${own}` : x.asks === 'run' ? `Run ${own}` : own) : os === 'linux' ? (x.linux ?? x.name) : x.name;
+  return own ? (x.asks === 'text' ? `Type “${own}”` : x.asks === 'run' || x.asks === 'shortcut' ? `Run ${own}` : own) : os === 'linux' ? (x.linux ?? x.name) : x.name;
 };
 export const keysOf = (x: Act, os: Os) => (os === 'linux' ? (x.lkeys ?? (x.keys && !/[⌘⌥⌃⇧]|fn/.test(x.keys) ? x.keys : '')) : (x.keys ?? ''));
 
 const plainly = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** What works on this desktop, as the agent says it; or `null`, if all of it does. */
+export const here = { works: null as Set<string> | null };
+const OWN = new Set(ACTS.filter((x) => x.group === 'Your own' || x.dial).map((x) => x.id)).add('nothing').add('precise').add('dpi').add('host');
+OWN.delete('text');
+export const works = (id: string, os: Os): boolean => {
+  const x = ACT.get(id);
+  return !!x && (!x.only || x.only === os) && (!here.works || OWN.has(id) || here.works.has(id));
+};
 /** Which jobs there are for it, those that suit it first. `dial`: only those that go both ways, or only the others. `row`: those that can be one of several in a row. */
 export function jobs(os: Os, dial: boolean, can: (x: Skill) => boolean, looks = '', first: string[] = [], row = false): Act[] {
   const q = plainly(looks.trim());
-  const all = ACTS.filter((x) => (!x.only || x.only === os) && dial === !!x.dial && (!x.needs || can(x.needs)) && (row ? !ALONE.includes(x.id) : !x.step));
+  const all = ACTS.filter((x) => works(x.id, os) && dial === !!x.dial && (!x.needs || can(x.needs)) && (row ? !ALONE.includes(x.id) : !x.step));
   if (!q) return all.sort((x, y) => GROUPS.indexOf(x.group) - GROUPS.indexOf(y.group));
   const rank = (x: Act) => {
     const name = plainly(nameOf(x.id, os));
@@ -204,7 +227,7 @@ export const isWait = (id: string) => id.startsWith('wait|');
 /** Those of them that do something: a pause is only between two others. */
 export const doings = (id: string | undefined) => stepsOf(id).filter((x) => !isWait(x));
 /** These are never one of several. */
-const ALONE = ['several', 'nothing', 'precise'];
+const ALONE = ['several', 'nothing', 'precise', 'dpi', 'kept'];
 /** Some that are worth a button, for whoever has never thought of it. */
 export interface Ready { name: string; ids: string[]; /** These buttons suggest it. */ on: string[] }
 export const READY: Ready[] = [
@@ -223,7 +246,7 @@ const THEN: Record<string, string[]> = {
 export function nextTo(ids: readonly string[], os: Os): string[] {
   const last = ids[ids.length - 1]?.split('|')[0];
   const all = last ? [...(THEN[last] ?? []), 'paste', 'return', 'app-switcher', 'wait', 'copy', 'new-tab', 'save'] : ['copy', 'select-all', 'new-tab', 'spotlight', 'open', 'mute'];
-  return [...new Set(all)].filter((id) => id !== last && (ACT.get(id)!.only ?? os) === os).slice(0, 6);
+  return [...new Set(all)].filter((id) => id !== last && works(id, os)).slice(0, 6);
 }
 
 /** What a hand gets that holds a button down and moves: four jobs that belong together, or one that goes on as long as it moves. */

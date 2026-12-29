@@ -29,13 +29,8 @@ export function put(el: HTMLElement, children: Child[]) {
 }
 export const $ = <T extends HTMLElement = HTMLElement>(q: string, at: ParentNode = document) => at.querySelector<T>(q)!;
 
-/** Is this only a small window inside of a page that goes on around it? Then the wheel belongs to that page too. */
-export const guest = 'guest' in window;
-/** The picture of an app. A guest brings its own. */
-const brought = (name: string) => (window as { guest?: { pictures?: Record<string, string> } }).guest?.pictures?.[name];
-export const picture = (icon: string) => brought(icon) ?? `./apps/${icon}.png`;
 /** The small picture of a mouse. They were taken of the same glass (`glass.portrait`), before anybody asks for them. */
-export const mini = (name: string) => brought(`mice/${name}`) ?? `./mice/${name}.webp`;
+export const mini = (name: string) => `./mice/${name}.webp`;
 
 /** In a narrow window the side is only a row of signs. In a very small one all of it is drawn smaller, so many times. */
 export const view = { scale: 1, slim: false };

@@ -38,11 +38,19 @@ export interface Row {
   /** Before it does it, it asks. */
   asks?: { title: string; yes: string; no: string };
   /** One of the computers: which one, and whether the mouse is with it. */
-  host?: { n: number; on: boolean; empty: boolean; rename(name: string): void };
+  host?: { n: number; on: boolean; empty: boolean; rename?(name: string): void };
+  /** Something that can be done about it, at the end of the line. */
+  does?: { name: string; run(el: HTMLElement): void; strong?: boolean };
+  /** A picture that tells something, what it shows, and how large it is. */
+  art?: { src: string; alt: string; width: number; height: number };
+  /** What is new, point by point. */
+  points?: string[];
+  /** Who has made all of this. */
+  maker?: { sign: string; run(): void };
 }
 const GOES = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.6 10.6 8l-4.4 4.4"/></svg>';
 /** Something is written into this line. `end` gets nothing if somebody thinks better of it. */
-export function writes(into: HTMLElement, o: { value?: string; hint: string; name: string; keys?: (e: KeyboardEvent) => string | null }, end: (v: string) => void) {
+export function writes(into: HTMLElement, o: { value?: string; hint: string; name: string }, end: (v: string) => void) {
   const was = [...into.childNodes];
   const input = h<HTMLInputElement>('input', { type: 'text', spellcheck: false, autocomplete: 'off', placeholder: o.hint, value: o.value ?? '', 'aria-label': o.name });
   into.replaceChildren(input);
@@ -57,14 +65,27 @@ export function writes(into: HTMLElement, o: { value?: string; hint: string; nam
   input.addEventListener('blur', () => out(o.value !== undefined ? input.value : ''));
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (o.keys) {
-      e.preventDefault();
-      const k = o.keys(e);
-      return void (k && out(k));
-    }
     if (e.key === 'Enter') out(input.value);
     else if (e.key === 'Escape') out('');
   });
+}
+/** The keys that are pressed next are written into this line. `hears` tells them, and says how to stop that. */
+export function listens(into: HTMLElement, hint: string, hears: (tell: (says: string, id: string | null) => void) => () => void, end: (id: string) => void) {
+  const was = [...into.childNodes];
+  const says = h('em.keys', { tabindex: -1 }, hint);
+  into.replaceChildren(says);
+  says.focus({ preventScroll: true });
+  let over = false;
+  const out = (id: string) => {
+    if (over) return;
+    over = true;
+    stop(), removeEventListener('pointerdown', away, true);
+    into.replaceChildren(...was);
+    end(id);
+  };
+  const away = () => out('');
+  const stop = hears((text, id) => (id === null ? (says.textContent = text || hint) : out(id)));
+  addEventListener('pointerdown', away, true);
 }
 /** What is different about a line as soon as something else is. */
 export function lives(el: HTMLElement, r: Row) {
@@ -86,6 +107,9 @@ export function setting(r: Row): HTMLElement {
 }
 function made(r: Row): HTMLElement {
   if (r.head) return h('p', { 'data-id': r.id }, r.title);
+  if (r.art) return h('div.art', { 'data-id': r.id }, h('img', { ...r.art, draggable: false }), r.title ? h('b', null, r.title) : null, r.sub ? h('small', null, r.sub) : null);
+  if (r.points) return h('div.points', { 'data-id': r.id }, r.title ? h('h2', null, r.title, r.sub ? h('small', null, r.sub) : null) : null, r.points.map((x) => h(x.startsWith('#') ? 'b' : 'span', null, x.replace(/^#/, ''))));
+  if (r.maker) return h('button.set.maker', { type: 'button', 'data-id': r.id, onclick: () => r.maker!.run() }, h('img', { src: r.maker.sign, alt: '', width: 40, height: 40, draggable: false }), h('span.words', null, h('b', null, r.title), h('small', null, r.sub)));
   const words = h('span.words', null, h('b', null, r.title), r.sub ? h('small', null, r.sub) : null);
   if (r.flip) {
     const el = h('button.set', { type: 'button', role: 'switch', 'data-id': r.id, 'aria-checked': String(r.flip.on), onclick: () => { r.flip!.on = !r.flip!.on; el.setAttribute('aria-checked', String(r.flip!.on)); r.flip!.set(r.flip!.on); } }, words, h('span.switch', null, h('u')));
@@ -99,6 +123,7 @@ function made(r: Row): HTMLElement {
     return h(r.pick.all.length > 2 ? 'div.set.stacked' : 'div.set', { 'data-id': r.id }, words, seg);
   }
   if (r.slide) return slides(r, r.slide);
+  if (r.does) { const el = h('div.set', { 'data-id': r.id }, words, h(r.does.strong ? 'button.small.strong' : 'button.small', { type: 'button', onclick: () => r.does!.run(el) }, r.does.name)); return el; }
   const now = typeof r.says === 'function' ? r.says() : r.says;
   if (!r.go) return h('div.set.fact', { 'data-id': r.id }, words, h('span.value', null, now ?? ''));
   const el = h(r.pen ? 'button.set.fact' : 'button.set', { type: 'button', 'data-id': r.id, onclick: () => (r.asks ? ask(el, r) : r.go!(el)) }, words, now !== undefined ? h('span.value', null, now) : h('i.goes', { html: GOES }), r.pen ? h('i.pens', { html: ICON.pen }) : null);
@@ -118,7 +143,7 @@ function ask(el: HTMLElement, r: Row) {
 function host(r: Row): HTMLElement {
   const { n, on, empty, rename } = r.host!;
   const name = h('b', null, r.title);
-  const el = h('div.set.host', { 'data-id': r.id }, h('button.whole', { type: 'button', disabled: on || empty, 'aria-label': on ? `${r.title}, here now` : `Go to ${r.title}`, onclick: () => (r.asks ? ask(el, r) : r.go?.(el)) }), h('i.num', null, String(n)), h('span.words', null, name, r.sub ? h('small', null, r.sub) : null), empty ? null : h('button.round.pen', { type: 'button', 'aria-label': `Another name for ${r.title}`, onclick: () => writes(name, { value: r.title, hint: 'Name', name: 'Name' }, (v) => v && v !== r.title && rename(v)) }, h('i', { html: ICON.pen })));
+  const el = h('div.set.host', { 'data-id': r.id }, h('button.whole', { type: 'button', disabled: on || empty || !r.go, 'aria-label': on ? `${r.title}, here now` : `Go to ${r.title}`, onclick: () => (r.asks ? ask(el, r) : r.go?.(el)) }), h('i.num', null, String(n)), h('span.words', null, name, r.sub ? h('small', null, r.sub) : null), empty || !rename ? null : h('button.round.pen', { type: 'button', 'aria-label': `Another name for ${r.title}`, onclick: () => writes(name, { value: r.title, hint: 'Name', name: 'Name' }, (v) => v && v !== r.title && rename(v)) }, h('i', { html: ICON.pen })));
   el.classList.toggle('on', on), el.classList.toggle('empty', empty);
   return el;
 }

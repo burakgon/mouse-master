@@ -3,26 +3,28 @@
 // and what comes out of it is written on the desk.
 import './style.css';
 import { after, calm } from './kit/clock';
-import { guest, h } from './kit/dom';
+import { h } from './kit/dom';
 import { clamp, Spring } from './kit/spring';
 import { Glass } from './glass/glass';
 import { Stage, type Pose } from './stage';
 import { Column, does, SAYS } from './column';
-import { First, SEES } from './first';
+import { First } from './first';
 import { Drips } from './drips';
 import { Picker } from './picker';
 import { Tabs, EDGE, GAP, HIGH } from './tabs';
 import { Naming } from './naming';
-import { Pages, begin } from './pages';
+import { Pages, takesOver, update } from './pages';
 import { Osd } from './osd';
 import { doings, inRow, isWait, nameOf, SETS, stepsOf } from './data/acts';
-import { canMove, mainWay, MOUSE, MOVES, type Way } from './data/mice';
-import { follow, hear, type There } from './data/real';
-import { app, away, bind, bound, canUndo, control, get, hostsOf, listen, looksLike, mouse, moveOf, moving, named, off, owns, pages, pointOf, SAME, same, set, setHosts, setOf, shelf, speed, setPoint, setWheel, takeSet, tapsOf, turnApp, under, undo, wanted, wheelOf, type Page, type State } from './data/store';
+import { colours, kindOf, lightOf } from './data/apps';
+import * as live from './data/live';
+import { canMove, mainWay, MOVES, type Way } from './data/mice';
+import { app, away, bind, bindAll, bound, canUndo, control, far, get, hostsOf, listen, looksLike, mouse, mouseOf, moveOf, moving, named, off, owns, pages, pointOf, rename, SAME, same, set, setOf, speed, takeSet, tapsOf, tune, turnApp, under, undo, wheelOf, type Page, type State } from './data/store';
+import { demo, say as ask } from './host';
 import { Hand } from './hand';
-import * as S from './glass/shapes';
 import { Desk } from './desk';
 import { job } from './icons';
+import * as S from './glass/shapes';
 import { arrives, done, drip, ready, tick, tock } from './voice';
 import type { Tap } from './data/taps';
 
@@ -40,6 +42,13 @@ root.dataset.os = get().os;
 const lights = h('div.lights', { 'aria-hidden': 'true' }, h('u'), h('u'), h('u'));
 const shuts = h('div.shuts', { 'aria-hidden': 'true' }, ['M4 8h8', 'M5.2 4h5.6A1.2 1.2 0 0 1 12 5.2v5.6a1.2 1.2 0 0 1-1.2 1.2H5.2A1.2 1.2 0 0 1 4 10.8V5.2A1.2 1.2 0 0 1 5.2 4Z', 'm4.5 4.5 7 7M11.5 4.5l-7 7'].map((d) => h('u', { html: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>` })));
 const hint = h('p.hint');
+const word = h('p.word', { 'aria-live': 'polite' });
+stage.wrote = (text) => (word.textContent = text);
+// Without light everything has edges instead.
+glass.dims = () => root.classList.add('flat');
+if (glass.blind) glass.dims();
+// The system has taken away what it is drawn with. Everything that counts is with the agent.
+canvas.addEventListener('webglcontextlost', () => location.reload());
 
 // Which way the word came --------------------------------------------------------------------------------------------------------------
 type From = { at: string | readonly [number, number]; a: number } | { out: string | null; a: number; first?: number; last?: number; back?: boolean };
@@ -53,9 +62,11 @@ const MOVE = 'Hold and move';
 /** What is written as long as nothing else is meant. */
 function resting(s = get()): string {
   const m = mouse(s);
-  const dpi = (n: number) => (m.dpi.step ? n.toLocaleString('en') : 'Pointer');
+  const dpi = (n: number) => (m.dpi.step ? n.toLocaleString('en') : `${Math.round(n / 10)}%`);
   if (s.at === 'learn') return first.says;
   if (naming.writing) return stage.word;
+  if (s.at === 'news') return s.version;
+  if (!m.id && s.at !== 'settings') return 'No mouse here';
   if (s.at === 'part') {
     const k = control(s.open);
     if (!k) return dpi(speed(s).dpi);
@@ -72,7 +83,7 @@ function resting(s = get()): string {
   if (s.at === 'settings') return s.paused ? 'Off' : 'Mouse Master';
   return s.app === 'all' ? named(m, s) : app(s).name;
 }
-const pose = (s = get()): Pose => (picker.open ? { kind: 'alone' } : s.at === 'part' && control(s.open) ? { kind: 'part', part: s.open } : s.at === 'settings' || s.at === 'pointer' || s.at === 'part' ? { kind: 'far' } : { kind: 'whole', foot: hints(s) ? 32 : 0 });
+const pose = (s = get()): Pose => (picker.open ? { kind: 'alone' } : s.at === 'part' && control(s.open) ? { kind: 'part', part: s.open } : s.at === 'settings' || s.at === 'news' || s.at === 'pointer' || s.at === 'part' ? { kind: 'far' } : { kind: 'whole', foot: hints(s) ? 32 : 0 });
 /** Which part of the mouse the window is about, if it is about one. */
 const part = (s = get()) => (s.at === 'part' ? (control(s.open, s) ? s.open : null) : s.at === 'scrolling' ? 'wheel' : s.at === 'haptics' && control('pad', s) ? 'pad' : null);
 /** What the pointer rests on, in the column or on the glass. */
@@ -95,7 +106,7 @@ const say = (text: string) => {
 /** So long a drop is on its way into the glass, in seconds; and how bright the word is. */
 const [GOES, BOLD] = [0.25, 1.15];
 /** Of a mouse that is not here now there is only a glimmer. */
-const bolds = (id = get().mouse) => (get().near.includes(id) ? 0.55 : BOLD);
+const bolds = (id = get().mouse) => (far(id) ? 0.55 : BOLD);
 /** A drop falls into a part of the glass, and what is written next bursts out of there. */
 function into(at: [number, number], id: string) {
   drips.fly(() => at, () => first.spot(id), { ms: GOES * 1000, light: 1.5, land: () => (dip(id), glass.bold.jump(2.4).go(bolds())) });
@@ -157,7 +168,7 @@ const column = new Column(glass, drips, {
     const s = get();
     if (id === s.app) return;
     // Its colour falls into the glass.
-    const light = app({ ...s, app: id }).light ?? [1, 1, 1];
+    const light = lightOf(app({ ...s, app: id })) ?? [1, 1, 1];
     const sign = column.place(id);
     drips.fly(() => sign, () => first.spot(null), { ms: GOES * 1000, size: 12, light: 1.7, hue: light });
     from = { out: part(s), a: 1.3, first: GOES, last: 0.15 };
@@ -165,6 +176,8 @@ const column = new Column(glass, drips, {
     set({ app: id });
   },
   rows: (at) => lines.rows(at),
+  first: () => lines.first(),
+  empty: () => lines.empty(),
   feels: (k) => lines.feels(k),
   turns: (k) => lines.turns(k),
   speed: () => lines.speed(),
@@ -246,12 +259,6 @@ const lines = new Pages({
     tick(0.05), after(120, () => looksLike(look));
   },
   shows: display,
-  leaves() {
-    const { mouse: id, gone } = get();
-    const next = shelf().find((m) => m.id !== id);
-    if (next) set({ gone: [...gone, id] }), pick(next.id, first.spot(null));
-  },
-  begins: begin,
 });
 /** Where one was before the settings. */
 let last: Page = 'home';
@@ -269,23 +276,17 @@ const picker = new Picker(glass, drips, {
   },
   shuts: returns,
   over(id) {
-    glass.power.go(get().near.includes(id) ? 0.34 : 1);
-    glass.take(id === 'new' ? S.own([]) : MOUSE.get(id)!.shape, true, 0.3, 1.1);
+    glass.power.go(far(id) ? 0.34 : 1);
+    glass.take(mouseOf(id)!.shape, true, 0.3, 1.1);
     glass.flare(1.6);
     tick(0.03);
     place();
   },
   pick,
-  adds() {
-    if (get().at === 'learn') return leaves();
-    before = get().mouse;
-    glass.bold.go(BOLD, [9, 1]);
-    set({ at: 'learn', open: null, way: 'press', mouse: 'mine', app: 'all', found: null });
-  },
   settings() {
     const s = get();
     if (s.at === 'settings') return tabs.go(last);
-    last = under(s) ?? 'home';
+    last = under(s) ?? last;
     set({ at: 'settings', open: null, way: 'press' });
   },
 });
@@ -313,11 +314,12 @@ const naming = new Naming(stage, {
     glass.bold.go(text.trim() ? 1.3 : 0.42, [22, 1]);
     // The pen is the lamp.
     glass.hold(x, y + 40), glass.hit(0, 12, 0.35);
-    set({ names: { ...get().names, [m.id]: text.trim() === m.name ? '' : text.trim() } });
+    set({ calls: text.trim() });
   },
   ends(text) {
     const m = mouse();
-    set({ names: { ...get().names, [m.id]: text === null ? called : text === m.name ? '' : text } });
+    if (text === null) set({ calls: null });
+    else rename(text === m.name ? '' : text);
     glass.bold.go(bolds(), [9, 1]), (glass.sways = SWAYS);
     // It goes into the glass once, and is its own from now on.
     if (text !== null && text !== (called || m.name)) done(), (from = { out: null, a: 1.5, first: 0.16, last: 0.2 }), (stage.word = '');
@@ -328,7 +330,7 @@ const naming = new Naming(stage, {
 /** Somebody gives it another name. */
 function names() {
   const m = mouse();
-  called = get().names[m.id] ?? '';
+  called = get().sets[m.id]?.title ?? '';
   onName = false;
   // As long as somebody writes it stays where it is, whatever the lamp does.
   glass.sways = 0;
@@ -337,9 +339,9 @@ function names() {
   naming.begin(named(m));
   around(get()), place();
 }
-const stand = h('main.stage', null, canvas, lights, shuts, hint, naming.el, picker.el);
+const stand = h('main.stage', null, canvas, word, lights, shuts, hint, naming.el, picker.el);
 document.getElementById('app')!.append(stand, column.el, tabs.el, osd.el);
-const first = new First(glass, stage, column, drips, () => get().real[0] ?? null, () => (from = { out: null, a: 1.4, first: 0.18, last: 0.2 }), (meets) => {
+const first = new First(glass, stage, column, drips, (meets) => {
   // The words that say what else there is are the last drop.
   if (meets) tabs.born(() => first.spot(null), get());
   around(get());
@@ -372,19 +374,8 @@ function thrown(way: Way, by = 1) {
   const [x, y] = { left: [-1, 0], right: [1, 0], up: [0, 1.1], down: [0, -1.1], roll: [0, -0.7], press: [0, 0] }[way];
   if (x || y) glass.light.throw(x * 1500 * by, y * 1500 * by), glass.wake();
 }
-/** The mouse that was there before another one should be added. */
-let before: string | null = null;
-/** Whoever does not want to show their mouse goes on with the one they had, or with the one that is connected. */
-function leaves() {
-  const s = get();
-  const id = [before, s.real[0], 'racer'].find((x) => x && x !== 'mine' && MOUSE.has(x))!;
-  from = { out: null, a: 1.3, first: 0.12, last: 0.2, back: true };
-  glass.bold.go(bolds(id), [16, 1]);
-  first.brings(() => set({ mouse: id, at: 'home', open: null, way: 'press', app: 'all', met: true }), 200);
-}
 /** Everything is as it was before the list was opened. */
 function returns() {
-  if (get().at === 'learn') return leaves();
   glass.take(mouse().shape, true, 0.3, 1.1);
   glass.bold.go(bolds(), [9, 1]);
   column.there(true);
@@ -396,7 +387,7 @@ function returns() {
 function pick(id: string, at = picker.at(id)) {
   const s = get();
   if (id === s.mouse && s.at !== 'learn') return returns();
-  const all = shelf(s).map((m) => m.id);
+  const all = s.mice.map((m) => m.id);
   drips.fly(() => at, () => first.spot(null), { ms: 270, size: 13, light: 1.6 });
   from = { out: null, a: 1.4, first: 0.29, last: 0.2, back: all.indexOf(id) < all.indexOf(s.mouse) };
   // What was written before has gone out, and does not come back.
@@ -406,29 +397,24 @@ function pick(id: string, at = picker.at(id)) {
   first.brings(() => set({ mouse: id, at: 'home', open: null, way: 'press', app: 'all', met: true }), 370);
 }
 function turn(d: number) {
-  const all = shelf().map((m) => m.id);
-  pick(all[(all.indexOf(get().mouse) + d + all.length) % all.length]);
+  const all = get().mice.map((m) => m.id);
+  if (all.length > 1) pick(all[(all.indexOf(get().mouse) + d + all.length) % all.length]);
 }
 
 // What only some mice can do ------------------------------------------------------------------------------------------------------------
 /** The mouse goes to another computer, and its light goes with it. */
 function goes(n: number, line: HTMLElement) {
   const { at, names } = hostsOf();
-  if (n === at) return;
+  if (n === at || away()) return;
   const r = (column.el.querySelector(`[data-id='host-${n}'] .num`) ?? line).getBoundingClientRect();
   const there: [number, number] = [r.left + r.width / 2, r.top + r.height / 2];
-  if (n) {
-    // All of it leaves the glass.
-    glass.flare(3.4);
-    drips.fly(() => first.spot(null), () => there, { ms: 380, size: 15, light: 2.2, land: () => (done(), Object.assign(glass.knock, { x: there[0], y: there[1], r: 0, a: 1.4 })) });
-    from = { at: [0, 0], a: 1.5 };
-  } else {
-    drips.fly(() => there, () => first.spot(null), { ms: 380, size: 15, light: 2.2, land: () => (glass.flare(3.6), glass.hit(0, 0, 2.6), drip(0.07)) });
-    from = { out: null, a: 1.6, first: 0.4, last: 0.2 };
-  }
-  setHosts({ at: n });
+  // All of it leaves the glass.
+  glass.flare(3.4);
+  drips.fly(() => first.spot(null), () => there, { ms: 380, size: 15, light: 2.2, land: () => (done(), Object.assign(glass.knock, { x: there[0], y: there[1], r: 0, a: 1.4 })) });
+  from = { at: [0, 0], a: 1.5 };
+  live.goes(get().mouse, n);
   say(names[n]);
-  after(n ? 340 : 60, () => column.again());
+  after(340, () => column.again());
 }
 let beats: (() => void)[] = [];
 /** The mouse taps the hand like this. What the hand would feel the glass shows. */
@@ -436,6 +422,7 @@ function taps(x: Tap) {
   const { on, force } = tapsOf();
   if (!on) return;
   beats.splice(0).forEach((f) => f());
+  void ask({ cmd: 'play-haptic', device: get().mouse, name: x.id });
   stage.say(x.name);
   const hard = [0.42, 0.66, 0.86, 1.1][force];
   const id = part();
@@ -466,7 +453,7 @@ function display(what = get().at === 'scrolling' ? 'wheel' : 'speed') {
 function place(now = false) {
   const [W, H] = [innerWidth, innerHeight];
   if (glass.w !== W || glass.h !== H) glass.resize(W, H);
-  column.foot = get().at === 'learn' ? 0 : HIGH + GAP;
+  column.foot = get().at === 'learn' || (!mouse().id && under()) ? 0 : HIGH + GAP;
   column.fit(now);
   // What stands at the top and at the bottom stays where it is while the list is open.
   const { room } = column;
@@ -476,6 +463,8 @@ function place(now = false) {
   picker.measure();
   tabs.place(top.w / 2, H - (column.tall ? EDGE : EDGE + 4), now);
   naming.place();
+  const { y, em } = stage.box();
+  Object.assign(word.style, { top: `${(y - em * 0.6).toFixed(1)}px`, fontSize: `${em.toFixed(2)}px` });
   osd.place(room.w / 2, picker.foot + 12);
   const low = picker.low + 6;
   stage.look(pose(), picker.open ? { x: 0, y: low, w: top.w, h: H - low, behind: 0 } : room, now);
@@ -486,70 +475,106 @@ interface Hint { text: string; does?: string; run?(): void }
 /** What there is to say about it, and what can be done at once. */
 function hints(s: State): Hint | null {
   if (s.at === 'learn' || picker.open) return null;
-  if (!s.hears || !s.presses) return { text: `${s.os === 'mac' ? 'macOS' : 'The system'} does not let Mouse Master ${s.hears ? 'press keys' : 'hear your mouse'} yet`, does: 'Allow', run: () => (done(), set(s.hears ? { presses: true } : { hears: true }), column.again()) };
-  if (s.paused) return s.at === 'settings' ? null : { text: 'Mouse Master is off', does: 'Turn on', run: () => set({ paused: false }) };
+  if (s.lost) return { text: 'Mouse Master is starting' };
+  const m = mouse(s);
   if (naming.writing) return { text: 'Write its name, and press Enter' };
   if (onName) return { text: 'Press to give it another name' };
-  if (away(s)) return { text: s.at === 'computers' ? 'The button under the mouse brings it back' : `Your mouse is with ${hostsOf(s).names[hostsOf(s).at]}` };
+  const is = update(s);
+  if (is && s.update?.phase === 'ready' && s.at !== 'settings') return { text: is.says, does: 'Restart', run: takesOver };
+  if (!m.id) return null;
+  if (s.paused) return s.at === 'settings' ? null : { text: 'Mouse Master is off', does: 'Turn on', run: () => tune({ paused: false }) };
+  // What the system has to be asked for stands in the list of the buttons, and in the settings.
+  if (!s.hears || !s.presses) return s.at === 'home' || s.at === 'settings' || s.at === 'news' ? null : { text: `${s.os === 'mac' ? 'macOS' : 'The system'} does not let Mouse Master ${s.hears ? 'press keys' : 'hear your mouse'} yet`, does: 'Allow', run: () => set({ at: 'home', open: null, way: 'press' }) };
+  if (away(s)) return { text: s.at === 'computers' ? 'The button under the mouse brings it back' : `Your mouse is with ${hostsOf(s).names[hostsOf(s).at] || 'another computer'}` };
   if (s.at !== 'home') return null;
-  if (s.near.includes(s.mouse)) return { text: `${named(mouse(s), s)} is not here now. What you choose waits for it` };
+  if (far(s.mouse, s)) return { text: `${named(m, s)} is not here now. What you choose waits for it` };
+  if (s.news && s.app === 'all') return { text: `This is Mouse Master ${s.version}`, does: 'What is new', run: () => set({ at: 'news' }) };
   if (s.app === 'all') return s.knows ? null : { text: 'Press a button to change what it does' };
-  const { id, name } = app(s);
-  if (off(s)) return { text: `Turned off in ${name}`, does: 'Turn on', run: () => turnApp(id, true) };
-  const n = owns(app(s), s);
-  return { text: n ? `${n === 1 ? 'One button does' : `${n} buttons do`} something else in ${name}` : `In ${name} everything is as everywhere` };
+  const a = app(s);
+  if (off(s)) return { text: `Turned off in ${a.name}`, does: 'Turn on', run: () => turnApp(a.id, true) };
+  const n = owns(a, s);
+  if (n) return { text: `${n === 1 ? 'One button does' : `${n} buttons do`} something else in ${a.name}` };
+  return { text: `In ${a.name} everything is as everywhere`, ...(suits(s) ? { does: 'Set it up for me', run: sets } : null) };
+}
+/** What would suit the buttons of this mouse in the app that the window is about. */
+function suits(s = get()) {
+  const all = kindOf(app(s))?.binds ?? {};
+  const has = Object.entries(all).flatMap(([id, ways]) => {
+    const k = control(id, s);
+    // Only what would be another thing than now.
+    const can = k ? Object.entries(ways).filter(([way, does]) => k.ways.includes(way as Way) && !k.fixed && bound(id, way as Way, s).id !== does) : [];
+    return can.length ? [[id, Object.fromEntries(can)] as const] : [];
+  });
+  return has.length ? Object.fromEntries(has) : null;
+}
+/** The app is set up in one go: a drop falls into each of these buttons. */
+function sets() {
+  const all = suits();
+  if (!all) return;
+  const from = middle(hint);
+  done();
+  Object.keys(all).forEach((id, i) => after(i * 90, () => drips.fly(() => from, () => first.spot(id), { ms: 260, size: 11, light: 1.6, hue: tintOf(get()), land: () => (dip(id), arrives(i / 5)) })));
+  after(250, () => bindAll(all));
 }
 /** The glass has light in it as long as it is here, and Mouse Master is on. */
-const alive = (s: State) => !s.paused && s.hears && !away(s) && !s.near.includes(s.mouse);
+const alive = (s: State) => !s.paused && !s.lost && s.hears && !away(s) && !far(s.mouse, s);
 /** There is hardly anything left in it, and what there is glows like embers. */
 const EMBER: [number, number, number] = [1.25, 0.5, 0.24];
-const low = (s: State) => (mouse(s).battery ?? 100) <= s.lowAt;
-const lightOf = (s: State): [number, number, number] => (s.at === 'about' && low(s) ? EMBER : under(s) === 'home' && s.app !== 'all' && !off(s) ? app(s).light : null) ?? [1, 1, 1];
+const low = (s: State) => (mouse(s).battery ?? 100) <= s.lowAt && !mouse(s).charging;
+const tintOf = (s: State): [number, number, number] => (s.at === 'about' && low(s) ? EMBER : under(s) === 'home' && s.app !== 'all' && !off(s) ? lightOf(app(s)) : null) ?? [1, 1, 1];
+let tint = '1,1,1';
 let hinted = '';
 function around(s: State) {
   // Until the two have met there is nothing to choose from.
   picker.show(s, s.met);
-  tabs.show(s, s.met && s.at !== 'learn' && !picker.open && !first.meets);
+  tabs.show(s, s.met && s.at !== 'learn' && !picker.open && !first.meets && (!!mouse(s).id || !under(s)));
   const now = hints(s);
   const is = now ? now.text + (now.does ?? '') : '';
   if (now && is !== hinted) {
-    hint.replaceChildren(h('span', null, now.text), ...(now.does ? [h('button.small', { type: 'button', onclick: now.run }, now.does)] : []));
+    hint.replaceChildren(h('span', null, now.text), ...(now.does ? [h('button.small', { type: 'button', onclick: () => now.run?.() }, now.does)] : []));
     hint.classList.remove('news'), void hint.offsetWidth, hint.classList.add('news');
   }
   hinted = is;
   hint.classList.toggle('on', !!is);
   // Its name can be written anew wherever it stands on the desk.
-  naming.show(!picker.open && !first.makes && s.met && ((s.at === 'home' && s.app === 'all') || (s.at === 'about' && mouse(s).battery === null)));
+  naming.show(!picker.open && !first.makes && s.met && !!mouse(s).id && ((s.at === 'home' && s.app === 'all') || (s.at === 'about' && mouse(s).battery === null)));
   if (first.meets) return;
   glass.power.go(alive(s) ? 1 : 0.34), glass.spark.go(alive(s) ? 0.9 : 0);
   const { battery } = mouse(s);
   glass.fills(s.at === 'about' && battery !== null && !picker.open ? battery / 100 : null, low(s) ? [2.4, 0.5, 0.14] : [1, 1, 1], alive(s) ? 1 : 0.3);
 }
+const has = (s: State) => mouse(s).controls.map((k) => k.id).join();
 listen((s, was) => {
   const moved = s.at !== was.at || s.open !== was.open || s.way !== was.way || s.many !== was.many;
   root.dataset.os = s.os;
-  const looks = s.looks !== was.looks;
-  const other = s.mouse !== was.mouse || looks || (s.found !== was.found && s.mouse === 'mine');
+  const [m, w] = [mouse(s), mouse(was)];
+  // Another one; the same one that looks like another one now; or one that has shown one button more.
+  const turned = m.id !== w.id;
+  const looks = !turned && m.shape.key !== w.shape.key;
+  const more = !turned && has(s) !== has(was);
+  const other = turned || looks || more;
   if (moved || other || s.app !== was.app) stops();
   // Where only a button is added the glass does not have to become a drop first.
-  if (other) glass.take(mouse(s).shape, true, glass.coming.shape.outline === mouse(s).shape.outline ? 0.22 : 1), mean(null);
-  if (s.at === 'learn' && was.at !== 'learn') first.begin(false);
-  else if (s.at !== 'learn' && first.makes && !first.goes) first.stop();
+  if (other) glass.take(m.shape, true, glass.coming.shape.outline === m.shape.outline ? 0.22 : 1), mean(null);
+  if (s.at !== 'learn' && first.makes && !first.goes) first.stop();
   // Another page comes out of the glass, and the light has the colour of what it is about.
   const [a, b] = [under(was), under(s)];
   if (a !== b && s.at !== 'learn' && was.at !== 'learn') from ??= { out: part(s), a: 1.2, first: 0.09, last: 0.15, back: !!a && !!b && pages(s).indexOf(b) < pages(s).indexOf(a) };
-  if (lightOf(s).join() !== lightOf(was).join()) glass.tint(lightOf(s)), (from ??= { out: part(s), a: 1.1, first: 0.1, last: 0.15 });
+  if (tintOf(s).join() !== tint) {
+    tint = tintOf(s).join();
+    glass.tint(tintOf(s)), (from ??= { out: part(s), a: 1.1, first: 0.1, last: 0.15 });
+  }
   if (alive(s) !== alive(was)) {
     from ??= { out: null, a: 1.1, first: 0.1, last: 0.15 };
-    if (s.mouse === was.mouse) glass.bold.go(bolds(), [7, 1]);
+    if (!turned) glass.bold.go(bolds(), [7, 1]);
     // It is switched on: the light comes back into its glass.
-    if (alive(s) && s.mouse === was.mouse && s.real !== was.real) (from.a = 1.5), (stage.word = ''), glass.flare(3.4), glass.hit(0, 0, 2.4), drip(0.07);
+    if (alive(s) && !turned && m.here !== w.here) (from.a = 1.5), (stage.word = ''), glass.flare(3.4), glass.hit(0, 0, 2.4), drip(0.07);
   }
   if (moved || other || s.os !== was.os) {
     meant = null;
     if (!first.makes) column.there(true);
     if (looks && !moved) column.retext();
-    else column.show(false, first.makes || (s.found !== was.found && !moved), first.makes && first.late);
+    else column.show(false, first.makes || (more && !moved));
     place();
     if (s.at !== was.at || s.open !== was.open) desk.about(s.at === 'part' && s.open === 'speed' ? 'pointer' : s.at);
     shine();
@@ -560,7 +585,13 @@ listen((s, was) => {
   }
   around(s);
   say(resting(s));
+  // Whoever has opened the page has seen it.
+  if (s.at === 'news' && was.at !== 'news' && s.news) seen = s.news;
+  if (s.at !== 'news' && was.at === 'news' && seen) (seen = ''), void live.does({ cmd: 'seen-news' });
 });
+let seen = '';
+// The colour of an app comes with its picture.
+colours.news = () => set({ lights: get().lights + 1 });
 
 // The hand ----------------------------------------------------------------------------------------------------------------------------------
 /** Is the pointer over the desk? Then it is the lamp. */
@@ -628,13 +659,11 @@ document.addEventListener('pointerleave', () => {
 });
 /** The real button tells the window that it is there. */
 let spoke = 0;
-let rolled = -1e9;
 const hand = new Hand(stand, {
-  // A mouse that was found by hand may always show one button more.
-  which: (n) => (picker.busy ? null : get().at === 'learn' ? (SEES[n] ?? null) : (mouse().controls.find((k) => k.sees === n)?.id ?? (get().mouse === 'mine' ? (SEES[n] ?? null) : null))),
+  which: (n) => (picker.busy || get().at === 'learn' ? null : (mouse().controls.find((k) => k.sees === n)?.id ?? null)),
   under: (x, y) => (get().at === 'learn' || picker.busy ? null : glass.touched(x, y)),
   down(h_) {
-    if (get().at === 'learn' || !control(h_.control)) return void (first.press(h_.control) && (h_.did = 'press'));
+    if (get().at === 'learn' || !control(h_.control)) return;
     press(h_.control);
     tock(false, 0.12);
   },
@@ -664,7 +693,6 @@ const hand = new Hand(stand, {
     else way !== 'moves' && rowOf(k.id, way).length ? speaks(way) : say(resting());
   },
   up(h_) {
-    if (get().at === 'learn') return first.lift(h_.control);
     lift(h_.control);
     tock(true, 0.1);
   },
@@ -679,17 +707,14 @@ const hand = new Hand(stand, {
   },
   roll(n, side, h_, whole, target) {
     const s = get();
-    // In a window inside of a page the wheel belongs to that page.
-    if (picker.open) return guest || picker.roll(n), true;
+    if (picker.open) return picker.roll(n), true;
     if (target?.closest('.menu')) return false;
     const list = target?.closest('.body');
-    rolled = performance.now();
     // The hand moves the page like this, and not with the wheel.
     if (h_?.told) return !list;
     const apps = target?.closest('.apps');
     if (!h_ && apps && apps.scrollWidth > apps.clientWidth + 1) return (apps.scrollLeft += n * 38), true;
     if (!h_ && list && list.scrollHeight > list.clientHeight + 2) return void column.over(null), false;
-    if (s.at === 'learn') first.rolls();
     glass.roll.go(glass.roll.to + n * (whole ? 0.42 : 0.3), whole ? [30, 0.6] : [60, 1]);
     if (s.at === 'scrolling') desk.roll(n, whole);
     else if (!calm()) glass.light.throw(side ? -n * 260 : 0, side ? 0 : n * 210);
@@ -704,8 +729,9 @@ addEventListener('keydown', (e) => {
   const s = get();
   const [writing, command] = [e.target instanceof HTMLInputElement, e.metaKey || e.ctrlKey];
   if (e.key === 'Escape' && !e.defaultPrevented) {
-    if (s.at === 'learn') leaves();
-    else if (s.at === 'part') column.back();
+    if (s.at === 'learn') return;
+    if (s.at === 'part') column.back();
+    else if (s.at === 'news') picker.ears.settings();
     else if (s.at !== 'home') tabs.go(s.at === 'settings' ? last : 'home');
   } else if (command && e.key.toLowerCase() === 'z' && canUndo(e.shiftKey) && !writing) {
     e.preventDefault();
@@ -715,126 +741,93 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     tabs.go(pages(s)[+e.key - 1]);
   } else if (s.at === 'home' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.target as Element).closest?.('.col, .tabs')) turn(e.key === 'ArrowLeft' ? -1 : 1);
-  else if (s.at === 'part') column.type(e);
+  else if (s.at === 'part' && !writing) column.type(e);
 });
 
 glass.came = () => (place(), shine());
 // It begins ----------------------------------------------------------------------------------------------------------------------------------
 addEventListener('resize', () => glass.form && place(true));
 async function begins() {
-  // The computer says at once which mice there are. Nobody waits for that longer than the glass needs anyway.
-  const asked = hear();
-  void glass.mould.open(mouse().shape);
-  const soon = await Promise.race([asked, new Promise<null>((f) => setTimeout(f, 240, null))]);
-  if (soon) knows(soon, true);
+  // The agent says at once which mice there are. If it is only starting itself nobody waits in front of nothing.
+  const answered = live.begin();
+  const soon = await Promise.race([answered, new Promise<null>((f) => setTimeout(f, 900, null))]);
+  if (soon === null) set({ lost: true }, true);
   const s = get();
-  const shape = s.at === 'learn' ? S.own([]) : mouse(s).shape;
-  if (s.at === 'learn') void glass.mould.open(S.own(['left']));
-  await Promise.all([glass.mould.open(shape), glass.mould.open(mouse(s).shape)]);
-  glass.take(mouse(s).shape, false);
+  const { shape } = mouse(s);
+  await Promise.all([glass.mould.open(shape), glass.mould.open(S.own([]))]);
+  glass.take(shape, false);
   place(true);
   glass.warm();
-  glass.take(shape, false);
+  if (s.at === 'learn') glass.take(S.own([]), false);
   column.warm();
   await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
   column.fit(true);
-  if (s.at === 'learn') first.begin(true);
+  if (s.at === 'learn') first.begin();
   else {
     column.there(true);
     column.show(true);
   }
   place(true);
   glass.light.gather(0, 0, 24);
+  glass.tint(tintOf(s)), (tint = tintOf(s).join());
   around(s);
   place(true);
   desk.about(s.at);
   stage.rest();
   if (s.at !== 'learn') say(resting(s));
   Object.assign(window, { ready: 1 });
-  void asked.then((all) => {
-    if (!all) return;
-    if (!soon) knows(all, false, true);
-    listens(), follow(ears);
-  });
+  void ask({ cmd: 'ready' });
+  live.follow(ears);
+  // It has answered while the glass was made.
+  if (soon === null) void answered.then(() => live.asks());
   // The others are made while nobody waits for them.
   await new Promise((f) => setTimeout(f, s.met ? 300 : 1200));
-  for (const m of shelf()) await glass.mould.open(m.shape);
-  await glass.mould.open(S.own([]));
+  for (const m of get().mice) await glass.mould.open(m.shape);
 }
 
-// The mice that are really there ----------------------------------------------------------------------------------------------------------
-/** The Mouse Master that runs here has said something too. */
-let told = false;
-/** The computer has said which ones. `quiet`: before anybody has seen anything. `late`: it has taken its time to say it. */
-function knows(all: There, quiet = false, late = false) {
-  const s = get();
-  const kept = s.real.filter((id) => all.here.includes(id));
-  const news = all.here.filter((id) => !kept.includes(id));
-  const real = [...news, ...kept];
-  // One that has been here is not forgotten because it has gone.
-  const near = [...new Set([...all.near, ...s.real, ...s.near])].filter((id) => !real.includes(id));
-  const p: Partial<State> = {};
-  if (real.join() !== s.real.join()) p.real = real;
-  if (near.join() !== s.near.join()) p.near = near;
-  if (all.fresh) p.heard = s.heard + 1;
-  // How the app is set that already runs here is how it begins here too, and what was only tried before makes room for it.
-  if (all.app && !s.told) {
-    const less = <T,>(of: Record<string, T>) => Object.fromEntries(Object.entries(of).filter(([id]) => !real.includes(id) && !near.includes(id)));
-    Object.assign(p, all.app, { told: true, binds: less(s.binds), moves: less(s.moves), turns: less(s.turns), speeds: less(s.speeds), wheel: less(s.wheel), point: less(s.point), taps: less(s.taps), hosts: less(s.hosts) });
-  }
-  const last = wanted && [...real, ...near].includes(wanted) ? wanted : wanted && real[0];
-  if (quiet && last && s.at !== 'learn') p.mouse = last;
-  set(p, quiet);
-  // Whoever begins to speak, or stops, does not bring a mouse with it.
-  const other = told !== !!all.app;
-  told = !!all.app;
-  if (quiet || (other && !late) || s.at === 'learn' || picker.open) return;
-  // Another one is connected while the window is open: it comes by itself, with its name.
-  const comes = late ? last : news[0];
-  if (comes && comes !== s.mouse) void glass.mould.open(MOUSE.get(comes)!.shape).then(() => pick(comes));
-}
-function listens() {
-  if (document.hidden) return void setTimeout(listens, 2500);
-  void hear().then((all) => (all && knows(all), setTimeout(listens, 2500)));
-}
-/** What the hand does with it, also where no browser would ever hear of it. */
-const ears = {
-  button(of: string, id: string, on: boolean) {
+// What the agent tells ------------------------------------------------------------------------------------------------------------------
+/** Is somebody here? What a hand does elsewhere is none of its business. */
+const heeds = () => !document.hidden && (inside || document.hasFocus()) && !picker.busy;
+const ears: live.Ears = {
+  mice(was) {
+    const s = get();
+    if (s.at === 'about') column.again();
+    if (s.at === 'learn' || picker.open || naming.writing) return;
+    // Another one is connected while the window is open: it comes by itself, with its name.
+    const news = s.mice.find((m) => m.here && !was.some((w) => w.id === m.id && w.here));
+    const own = mouse(s);
+    if (news && news.id !== s.mouse && was.length && (!own.here || !was.some((w) => w.id === news.id))) void glass.mould.open(news.shape).then(() => mouseOf(news.id) && pick(news.id));
+  },
+  button(of, id, on) {
     const s = get();
     if (!on) return hand.told(id, false);
-    if (!heeds()) return;
-    if (s.at === 'learn') return void (SEES.includes(id) && hand.told(id, true));
+    if (!heeds() || s.at === 'learn') return;
     // Whoever has another of their mice in the hand and presses something means that one.
-    if (of !== s.mouse) return void (s.real.includes(s.mouse) && pick(of));
+    if (of !== s.mouse) return void (s.at !== 'part' && !naming.writing && pick(of));
     if (control(id)) hand.told(id, true);
   },
-  turns(of: string, on: boolean) {
-    const s = get();
-    if (of !== s.mouse || !control('thumb')) return;
-    if (!on) return void after(500, () => meant === 'thumb' && !onDesk && (mean(null), say(resting())));
-    if (!heeds() || naming.writing || s.at === 'learn') return;
-    glass.hit(...(glass.coming.spot.get('thumb')!.slice(0, 2) as [number, number]), 1.4);
-    if (s.at !== 'home') return;
-    mean('thumb'), (from = { out: 'thumb', a: 1.2 }), say(tells('thumb', 'roll', s));
-  },
-  pulls: (_: string, x: number, y: number) => hand.pulls(x, y),
-  async other() {
-    const { id, has: was } = mouse();
-    const all = await hear();
-    if (!all) return;
-    knows(all);
-    const { has } = mouse();
-    if (get().mouse !== id || !was || !has) return;
-    // What was changed on the mouse itself is so here too, and is shown. A wheel that is spun lets go by itself.
-    const [free, dpi] = [has.wheel?.free, has.point?.dpi];
-    if (free !== was.wheel?.free && performance.now() - rolled > 700) setWheel({ free }), display('wheel');
-    else if (dpi !== was.point?.dpi) setPoint({ dpi }), display('speed');
-    else return;
+  pulls: (x, y) => hand.pulls(x, y),
+  // What was changed on the mouse itself is so here too, and is shown. A wheel that is spun lets go by itself.
+  turned(what) {
+    display(what);
     if (['scrolling', 'pointer'].includes(get().at)) column.again();
   },
   ends: () => hand.held?.told && hand.release(true),
+  shows(name) {
+    if (get().at === 'learn') return;
+    if (picker.open) picker.go(false);
+    if (name === 'settings' || name === 'news') set({ at: name, open: null, way: 'press' });
+    else if (mouseOf(name)) name === get().mouse ? tabs.go('home') : pick(name);
+  },
+  sight(on) {
+    if (!on) hand.release(true), glass.hand.on.go(0), (inside = false);
+  },
 };
-/** Is somebody here? What a hand does elsewhere is none of its business. */
-const heeds = () => !document.hidden && (inside || document.hasFocus()) && !picker.busy;
+// The empty top of the window is where one takes hold of it.
+if (!demo && get().os === 'mac') {
+  const top = (e: MouseEvent) => e.button === 0 && e.clientY < 52 && !(e.target as Element).closest?.('button, a, input, [data-ui]');
+  addEventListener('mousedown', (e) => top(e) && void ask({ cmd: e.detail === 2 ? 'zoom' : 'drag' }), true);
+}
+root.classList.toggle('example', demo);
 void begins();
-Object.assign(window, { ears, knows, naming, glass, stage, column, get, set, turn, first, hand, desk, picker, drips, pick, tabs, osd });
+Object.assign(window, { naming, glass, stage, column, get, set, turn, first, hand, desk, picker, drips, pick, tabs, osd });

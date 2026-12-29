@@ -1,6 +1,9 @@
 // The little of WebGL that is needed here.
 export type GL = WebGL2RenderingContext;
 
+/** Where there is no WebGL somebody has to take the orders all the same, or everything else would stand still too. */
+export const nobody = (): GL => new Proxy({}, { get: (_, k) => (typeof k === 'string' && /^[A-Z]/.test(k) ? +(k === 'LINK_STATUS') : k === 'getProgramParameter' ? (_id: unknown, what: number) => what : () => ({})) }) as GL;
+
 export interface Program {
   use(): void;
   /** Sets what is known by this name. Names the picture doesn't need are passed over. */

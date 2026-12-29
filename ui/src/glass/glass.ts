@@ -1,7 +1,7 @@
 // The picture: a desk in the dark, a lamp that the hand moves, and a mouse of glass between the two.
-import { calm, FILM, film, run } from '../kit/clock';
+import { BLIND, calm, FILM, film, run } from '../kit/clock';
 import { clamp, smooth, Spring, type Feel } from '../kit/spring';
-import { program, type GL, type Program } from './gl';
+import { nobody, program, type GL, type Program } from './gl';
 import type { Shape } from './shape';
 import { ident, move, mul, put, turn, type M4 } from '../kit/m4';
 import { AROUND, Mould, RINGS, rollerNet, type Form, type V3 } from './form';
@@ -143,8 +143,13 @@ export class Glass {
   private t = 0;
   private dirty = true;
 
+  /** Nothing can be drawn here, or only so slowly that nobody would want it. Everything is there without light and glass too. */
+  blind = false;
+  dims: () => void = () => {};
   constructor(readonly canvas: HTMLCanvasElement) {
-    const gl = (this.gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' })!);
+    const real = BLIND ? null : canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' });
+    this.blind = !real;
+    const gl = (this.gl = real ?? nobody());
     for (const x of ['EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'OES_texture_float_linear']) gl.getExtension(x);
     this.prog = {
       top: program(gl, BODY_V, TOP_F), rollTop: program(gl, ROLL_V, TOP_F), roll: program(gl, ROLL_V, BODY_F), ray: program(gl, RAY_V, RAY_F), spark: program(gl, SPARK_V, RAY_F), desk: program(gl, SCREEN_V, DESK_F), body: program(gl, BODY_V, BODY_F),
@@ -255,12 +260,18 @@ export class Glass {
   /** Where the pictures come too slowly they are made a little coarser, until they come in time. */
   private late = 0;
   private fine = 1;
-  private keeps(dt: number) {
-    if (FILM) return;
-    this.late = clamp(this.late + (dt > 1 / 42 ? 1 : -0.6), 0, 40);
-    if (this.late < 40 || this.fine < 0.5) return;
-    (this.late = 0), (this.fine *= 0.78);
-    this.resize(this.w, this.h);
+  private at = 0;
+  private keeps() {
+    const [now, was] = [performance.now(), this.at];
+    this.at = now;
+    // The first one after a rest says nothing.
+    if (FILM || this.blind || now - was > 900) return;
+    const dt = (now - was) / 1000;
+    this.late = clamp(this.late + (dt > 1 / 42 ? Math.min(8, dt * 42) : -0.6), 0, 40);
+    if (this.late < 40) return;
+    this.late = 0;
+    if (this.fine > 0.5) (this.fine *= 0.78), this.resize(this.w, this.h);
+    else if (dt > 1 / 12) (this.blind = true), this.dims();
   }
   resize(w: number, h: number, dpr = Math.max(1, Math.min(2, devicePixelRatio) * this.fine)) {
     [this.w, this.h, this.dpr] = [w, h, dpr];
@@ -359,7 +370,7 @@ export class Glass {
   }
   private step = (dt: number) => {
     this.t += dt;
-    this.keeps(dt);
+    this.keeps();
     let busy = false;
     for (const s of [this.x, this.y, this.scale, this.high, this.sway, this.lampX, this.lampY, this.lampZ, this.power, this.room, this.px, this.py, this.yaw, this.nod, this.lean, this.up, this.there, this.shut, this.roll, this.bold, this.parts, this.shimmer, this.painted, this.hand.on, this.inX, this.inY, this.inZ, this.spark, this.full, this.level, this.leans, ...this.down, ...this.lit, ...this.more]) {
       s.step(dt);
@@ -502,7 +513,7 @@ export class Glass {
     (this.rings = []), (this.dirty = true);
   }
   draw() {
-    if (!this.dirty || !this.many || !this.form) return;
+    if (this.blind || !this.dirty || !this.many || !this.form) return;
     this.dirty = false;
     const { gl, w, h, dpr, prog: P, form: A } = this;
     const [W, H] = [this.canvas.width, this.canvas.height];

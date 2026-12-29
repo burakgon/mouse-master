@@ -1,17 +1,17 @@
-// The mice. Every one has a shape, buttons that can be told apart by a hand, and things it can do that others can not.
+// The mice. The agent says which ones there are, what they are called and which buttons they have; here is what they look like,
+// and what a person would call each of their buttons.
+import type { Device } from '../../../contract/types';
 import * as S from '../glass/shapes';
 import type { Shape } from '../glass/shape';
-import type { Hosts, Move, PointSet, Taps, Turn, WheelSet } from './store';
 
 /** What a hand does with a button: it presses it, holds it down and moves, or turns it. */
 export type Way = 'press' | 'up' | 'down' | 'left' | 'right' | 'roll';
 export const MOVES: Way[] = ['up', 'down', 'left', 'right'];
+export type Binds = Partial<Record<Way, string>>;
 export interface Control {
   id: string;
   name: string;
-  /** Where its string passes, in mm. */
-  at: [number, number];
-  /** What a browser calls it. */
+  /** What the browser calls it. */
   sees?: number;
   ways: Way[];
   /** Something has to click. */
@@ -19,131 +19,145 @@ export interface Control {
   /** It turns. */
   turns?: boolean;
 }
+/** What there is to set about it. */
 export interface Can {
-  /** Its wheel can let go and run free; and how hard its clicks are can be set. */
+  /** The wheel: it glides; its direction, one of three or only the other way round; how fast, and faster when it is turned faster. */
+  smooth?: boolean;
+  way?: boolean;
+  flip?: boolean;
+  pace?: boolean;
+  pull?: boolean;
+  /** It can let go and run free; and how hard its clicks are. */
   free?: boolean;
   force?: boolean;
-  /** So many computers know it. */
+  /** So many computers know it, and it keeps their names. */
   hosts?: number;
-  /** It taps the hand. */
-  haptics?: boolean;
+  names?: boolean;
+  /** It taps the hand, in these ways. */
+  haptics?: string[];
   /** It has a memory of its own. */
   memory?: boolean;
-}
-/** How a mouse is set already, by a Mouse Master that runs on this computer. */
-export interface Has {
-  moves?: Record<string, Partial<Move>>;
-  turns?: Record<string, Partial<Turn>>;
-  wheel?: Partial<WheelSet>;
-  point?: Partial<PointSet>;
-  taps?: Partial<Taps>;
-  hosts?: Hosts;
-  apps?: Record<string, { binds: Mouse['binds']; moves?: Record<string, Partial<Move>>; dpi?: number }>;
+  /** The mouse knows only one speed, and the system makes more or less of it. */
+  speed?: boolean;
 }
 export interface Mouse {
   id: string;
+  /** What it says itself. */
   name: string;
   maker: string;
   shape: Shape;
-  link: 'Bluetooth' | 'Cable' | 'Receiver';
-  battery: number | null;
-  charging?: boolean;
-  controls: Control[];
-  dpi: { now: number; min: number; max: number; step: number };
-  hz?: number[];
-  can: Can;
-  firmware?: string;
-  binds: Record<string, Partial<Record<Way, string>>>;
-  /** What its buttons do without anybody, where that is something else. */
-  came?: Record<string, Partial<Record<Way, string>>>;
-  has?: Has;
-  /** Nobody knows what it looks like, but its owner can say it. */
-  strange?: boolean;
   /** How large it is shown, against the others. */
   size?: number;
+  /** Nobody knows what it looks like, but its owner can say it. */
+  strange?: boolean;
+  /** The system passes on what it does: a button that it has not told of yet is there once it was pressed. */
+  plain?: boolean;
+  /** It is connected now. */
+  here: boolean;
+  link: 'Bluetooth' | 'Cable' | 'Receiver';
+  battery: number | null;
+  charging: boolean;
+  firmware?: string;
+  controls: Control[];
+  /** What the agent calls them. */
+  keys: Record<string, string>;
+  /** What each of them does without anybody. */
+  came: Record<string, Binds>;
+  /** `step`: 0 where it knows only one. */
+  dpi: { now: number; min: number; max: number; step: number; only?: number[] };
+  hz?: number[];
+  can: Can;
+  /** Something is wrong with it, in a sentence. */
+  error?: string;
 }
-const c = (id: string, name: string, x: number, y: number, more: Partial<Control> = {}): Control => ({ id, name, at: [x, y], ways: ['press', ...MOVES], ...more });
-const click = (x: number, y: number) => c('left', 'Left button', x, y, { sees: 0, ways: ['press'], fixed: true });
-const other = (x: number, y: number) => c('right', 'Right button', x, y, { sees: 2 });
-const wheel = (x: number, y: number) => c('wheel', 'Wheel', x, y, { sees: 1 });
-export const NAMES: Record<string, string> = { left: 'Left button', wheel: 'Wheel', right: 'Right button', back: 'Back side button', forward: 'Front side button' };
-export const usual: Record<string, Partial<Record<Way, string>>> = { left: { press: 'left-click' }, right: { press: 'right-click' }, wheel: { press: 'middle-click' }, back: { press: 'back' }, forward: { press: 'forward' } };
 
-export const MICE: Mouse[] = [
-  {
-    id: 'racer', name: 'Viper V3 Pro', maker: 'Razer', shape: S.racer, link: 'Receiver', battery: 64, can: { memory: true }, firmware: '1.07',
-    controls: [click(-15, 45), wheel(0, 39), other(15, 33), c('forward', 'Front side button', -30, 18, { sees: 4 }), c('mode', 'Behind the wheel', 0, 16.5), c('back', 'Back side button', -30, -3, { sees: 3 })],
-    dpi: { now: 1600, min: 100, max: 35000, step: 50 }, hz: [500, 1000, 2000, 4000, 8000],
-    binds: { ...usual, mode: { press: 'dpi-cycle' } },
-  },
-  {
-    id: 'office', name: 'Office Mouse', maker: '', shape: S.office, link: 'Cable', battery: null, can: {},
-    controls: [click(-14, 45), wheel(0, 34), other(14, 26)],
-    dpi: { now: 1000, min: 1000, max: 1000, step: 0 }, binds: { left: usual.left, right: usual.right, wheel: usual.wheel },
-  },
-  {
-    id: 'master', name: 'MX Master 4', maker: 'Logitech', shape: S.master, link: 'Bluetooth', battery: 82, size: 0.96, can: { free: true, force: true, hosts: 3, haptics: true }, firmware: '24.0.7',
-    controls: [
-      click(-12, 47), wheel(2, 38), c('gesture', 'Thumb button', -31.5, 27), other(17, 31), c('thumb', 'Thumb wheel', -31, 7.5, { ways: ['roll', 'press'], turns: true }), c('mode', 'Behind the wheel', 2, 12),
-      c('forward', 'Front side button', -30, -8, { sees: 4 }), c('back', 'Back side button', -30.6, -21, { sees: 3 }), c('pad', 'Thumb rest', -39.6, -29),
-    ],
-    dpi: { now: 1000, min: 200, max: 8000, step: 50 },
-    binds: { ...usual, mode: { press: 'wheel-mode-toggle' }, thumb: { roll: 'dial-side' }, gesture: { press: 'mission-control', up: 'mission-control', down: 'app-expose', left: 'space-left', right: 'space-right' } },
-  },
-  {
-    id: 'touch', name: 'Magic Mouse', maker: 'Apple', shape: S.touch, link: 'Bluetooth', battery: 91, can: {}, firmware: '3.1.2',
-    controls: [click(-14, 41), other(14, 30), c('swipe', 'Two fingers sideways', 0, 3, { ways: ['roll'], turns: true }), c('tap', 'Tap with two fingers', 0, -20, { ways: ['press'] })],
-    dpi: { now: 1300, min: 400, max: 2600, step: 100 }, binds: { left: usual.left, right: usual.right, tap: { press: 'mission-control' }, swipe: { roll: 'dial-spaces' } },
-  },
-  {
-    id: 'upright', name: 'Vertical Mouse', maker: 'Anker', shape: S.upright, link: 'Receiver', battery: 47, size: 0.92, can: {},
-    controls: [click(0, 45), c('forward', 'Front side button', -28, 21, { sees: 4 }), wheel(11, 27), other(24, 18), c('back', 'Back side button', -28, 0, { sees: 3 }), c('mode', 'Behind the wheel', 8.5, 4)],
-    dpi: { now: 1000, min: 400, max: 4000, step: 100 }, binds: { ...usual, mode: { press: 'dpi-cycle' } },
-  },
-  {
-    id: 'ball', name: 'Expert Mouse', maker: 'Kensington', shape: S.ball, link: 'Cable', battery: null, size: 0.62, can: {},
-    controls: [c('middle', 'Upper left button', -38, 53, { sees: 1 }), c('forward', 'Upper right button', 40, 52, { sees: 4 }), c('ring', 'Ring around the ball', -32.5, 6, { ways: ['roll'], turns: true }), { ...click(-41, -36), name: 'Lower left button' }, { ...other(41, -42), name: 'Lower right button' }],
-    dpi: { now: 800, min: 400, max: 1600, step: 400 }, binds: { left: usual.left, right: usual.right, middle: { press: 'middle-click' }, forward: { press: 'back' }, ring: { roll: 'dial-scroll' } },
-  },
-  {
-    id: 'dozen', name: 'Naga V2 Pro', maker: 'Razer', shape: S.dozen, link: 'Receiver', battery: 38, size: 0.96, can: { free: true, force: true, memory: true }, firmware: '1.12',
-    controls: [click(-7, 49), other(22, 48), wheel(4, 38), ...Array.from({ length: 12 }, (_, i) => c(`k${i + 1}`, `Key ${i + 1}`, -34.2 + (i % 3) * 6.2, 24 - Math.floor(i / 3) * 12.4)), c('mode', 'Behind the wheel', 4, 12)],
-    dpi: { now: 1600, min: 100, max: 30000, step: 50 }, hz: [125, 500, 1000, 4000],
-    binds: {
-      left: usual.left, right: usual.right, wheel: usual.wheel, mode: { press: 'dpi-cycle' }, k1: { press: 'back' }, k2: { press: 'forward' }, k3: { press: 'copy' }, k4: { press: 'paste' }, k5: { press: 'undo' }, k6: { press: 'screenshot-region' },
-      k7: { press: 'mission-control' }, k8: { press: 'play-pause' }, k9: { press: 'mute' }, k10: { press: 'new-tab' }, k11: { press: 'close-tab' }, k12: { press: 'nothing' },
-    },
-  },
+// What they look like ------------------------------------------------------------------------------------------------------------------
+const SHAPES: Record<string, Shape> = { racer: S.racer, office: S.office, master: S.master, touch: S.touch, upright: S.upright, ball: S.ball, dozen: S.dozen };
+const SIZES: Record<string, number> = { master: 0.96, upright: 0.92, ball: 0.62, dozen: 0.96 };
+/** Those whose name says it. */
+const LIKE: [RegExp, string][] = [
+  [/magic mouse/i, 'touch'], [/naga|scimitar|g600|\bmmo\b/i, 'dozen'], [/vertical|\blift\b|evoluent/i, 'upright'],
+  [/expert mouse|slimblade|orbit/i, 'ball'], [/mx master|mx ergo|\bm5(70|75)|triathlon/i, 'master'],
 ];
-/** What a mouse that nobody knows may look like. */
+/** Some are smaller than their shape. */
+const SMALL = /anywhere|\bgo\b|mini|mobile|pebble|\blift\b/i;
+/** What its owner may say, where nobody knows. */
 export const LOOKS: Record<string, string> = { racer: 'Long and low', office: 'Short', master: 'With a rest for the thumb', upright: 'Upright' };
-/** Which of them have a place for all of these buttons. */
-export const lookers = (ids: readonly string[]) => Object.keys(LOOKS).filter((x) => ids.every((id) => MOUSE.get(x)!.shape.parts.some((p) => p.id === id)));
-/** Its glass has the buttons that it has itself, and no other, in the order in which they are named. */
-export function resembles(ids: readonly string[], look?: string): Pick<Mouse, 'shape' | 'controls'> {
+const has = (look: string, id: string) => SHAPES[look].parts.some((p) => p.id === id);
+const placed = (id: string) => Object.keys(LOOKS).some((x) => has(x, id));
+/** Which of them have a place for all of these buttons that can have one. */
+export const lookers = (ids: readonly string[]) => Object.keys(LOOKS).filter((x) => ids.every((id) => !placed(id) || has(x, id)));
+function resembles(ids: readonly string[], look?: string): string {
   const all = lookers(ids);
-  const base = MOUSE.get(look && all.includes(look) ? look : all.includes('office') ? 'office' : (all[0] ?? 'racer'))!;
-  return { shape: S.own(ids, base.shape), controls: ids.flatMap((id) => base.controls.find((k) => k.id === id) ?? []) };
+  return look && all.includes(look) ? look : all.includes('office') ? 'office' : (all[0] ?? 'racer');
 }
-/** Any mouse, once a hand has shown what there is on it. Before that: a place where it could stand. */
-export function mine(found: readonly string[] | null, look?: string): Mouse {
-  const { shape, controls } = resembles(found ?? [], look);
+
+// What their buttons are called ----------------------------------------------------------------------------------------------------------
+/** The agent's names for them, and what they are here: by where they are, so that the glass knows them too. */
+const IDS: Record<string, string> = { middle: 'wheel', 'mode-shift': 'mode', 'haptic-panel': 'pad' };
+const OF: Record<string, Record<string, string>> = { ball: { middle: 'middle', back: 'forward' } };
+const NAMES: Record<string, string> = {
+  left: 'Left button', right: 'Right button', wheel: 'Wheel', back: 'Back side button', forward: 'Front side button', mode: 'Behind the wheel', dpi: 'Speed button',
+  gesture: 'Thumb button', pad: 'Thumb rest', thumb: 'Thumb wheel', 'scroll-left': 'Wheel, pushed left', 'scroll-right': 'Wheel, pushed right',
+};
+const ITS: Record<string, Record<string, string>> = { ball: { left: 'Lower left button', right: 'Lower right button', middle: 'Upper left button', forward: 'Upper right button' } };
+const SEES: Record<string, number> = { left: 0, middle: 1, right: 2, back: 3, forward: 4 };
+const ORDER = ['left', 'right', 'wheel', 'mode', 'dpi', 'gesture', 'forward', 'back'];
+/** The large ones first, then what is around them. */
+const rank = (id: string) => ORDER.indexOf(id) + 1 || 90;
+const CAME: Record<string, string> = { left: 'left-click', right: 'right-click', middle: 'middle-click', back: 'back', forward: 'forward', dpi: 'dpi-cycle', 'scroll-left': 'scroll-left', 'scroll-right': 'scroll-right' };
+
+/** As a person would write it: without its maker, and not all in capitals. */
+const tidy = (name: string) =>
+  name.replace(/\s+/g, ' ').trim().replace(/^(razer|logitech|logi|steelseries|corsair|microsoft|apple|hp|dell|lenovo|asus|trust|zowie|glorious|kensington|anker)\s+(?=\S)/i, '').split(' ').map((w) => (/^[A-Z]{5,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w)).join(' ') || 'Mouse';
+
+/** `look`: what its owner says it looks like. */
+export function seen(d: Device, look?: string): Mouse {
+  const { capabilities: c, state } = d;
+  const known = LIKE.find(([r]) => r.test(d.name))?.[1];
+  const told = d.controls.filter((x) => x.key !== 'left');
+  const by = (l: string | undefined, key: string) => {
+    if (l === 'dozen' && /^button-\d+$/.test(key)) return `k${+key.slice(7) - 5}`;
+    // A button for the speed stands where others have the one behind the wheel.
+    if (key === 'dpi' && !told.some((x) => x.key === 'mode-shift')) return 'mode';
+    return OF[l ?? '']?.[key] ?? IDS[key] ?? key;
+  };
+  const plainly = ['left', ...told.map((x) => by(undefined, x.key)), ...(c.thumbwheel ? ['thumb'] : [])];
+  const like = known ?? resembles(plainly, look);
+  const keys: Record<string, string> = { left: 'left', ...Object.fromEntries(told.map((x) => [by(like, x.key), x.key])) };
+  const name = (id: string, says?: string) => ITS[like]?.[id] ?? NAMES[id] ?? (/^k\d+$/.test(id) ? `Key ${id.slice(1)}` : (says ?? id));
+  const controls: Control[] = [
+    { id: 'left', name: name('left'), sees: 0, ways: ['press'], fixed: true },
+    ...told.map((x): Control => ({ id: by(like, x.key), name: name(by(like, x.key), x.name), sees: SEES[x.key], ways: x.gestures ? ['press', ...MOVES] : ['press'] })),
+    ...(c.thumbwheel ? [{ id: 'thumb', name: name('thumb'), turns: true, ways: (c.thumbwheelTap ? ['roll', 'press'] : ['roll']) as Way[] }] : []),
+  ];
+  controls.sort((a, b) => rank(a.id) - rank(b.id));
+  const came: Record<string, Binds> = Object.fromEntries(Object.entries(keys).map(([id, key]) => [id, { press: key === 'mode-shift' ? (c.smartShift ? 'wheel-mode-toggle' : 'dpi-cycle') : (CAME[key] ?? 'nothing') }]));
+  if (c.thumbwheel) came.thumb = { roll: 'dial-native', press: 'nothing' };
+  const { dpi } = c;
+  const only = dpi?.values?.length ? [...dpi.values].sort((a, b) => a - b) : undefined;
   return {
-    id: 'mine', name: found ? 'Your mouse' : 'Another mouse', maker: '', shape, strange: true, link: 'Cable', battery: null, controls, can: {},
-    dpi: { now: 1000, min: 1000, max: 1000, step: 0 }, binds: Object.fromEntries(controls.map((k) => [k.id, usual[k.id]])),
+    id: d.id, name: tidy(d.name), maker: d.maker ?? '', plain: d.plain, here: d.online, strange: !known, controls, keys, came, size: (SIZES[like] ?? 1) * (SMALL.test(d.name) ? 0.86 : 1),
+    // A ball and its ring belong to the body, and not to the buttons.
+    shape: S.own([...controls.map((k) => k.id), 'ball', 'ring'], SHAPES[like]),
+    link: ({ bluetooth: 'Bluetooth', usb: 'Cable', receiver: 'Receiver' } as const)[d.connection.transport] ?? 'Cable',
+    battery: d.battery?.percent ?? null, charging: !!d.battery?.charging, firmware: d.firmware?.[0]?.version.replace(/\b0+(?=\d)/g, ''), error: d.error ?? undefined,
+    dpi: dpi && dpi.max > dpi.min ? { now: dpi.defaultValue || state.dpi || 1000, min: only?.[0] ?? dpi.min, max: only?.[only.length - 1] ?? dpi.max, step: dpi.step || 50, only } : { now: 1000, min: 1000, max: 1000, step: 0 },
+    hz: c.reportRates && c.reportRates.length > 1 ? [...c.reportRates].sort((a, b) => a - b) : undefined,
+    can: {
+      smooth: c.smoothScroll, way: c.scrollDirection, flip: !c.scrollDirection && c.invertScroll, pace: c.scrollSpeed, pull: c.scrollAcceleration, free: c.smartShift, force: c.smartShiftTorque,
+      hosts: c.hosts && c.hosts > 1 ? c.hosts : undefined, names: c.hostNamesWritable, haptics: c.haptics ? (c.waveforms ?? []) : undefined, memory: c.onboard, speed: c.pointerSpeed,
+    },
   };
 }
-const MINE = MICE.length;
-export const MOUSE = new Map(MICE.map((m) => [m.id, m]));
-export function learnt(found: readonly string[] | null, look?: string) {
-  MICE[MINE] = mine(found, look);
-  MOUSE.set('mine', MICE[MINE]);
-}
+/** Where a mouse could be. */
+export const NONE: Mouse = { id: '', name: 'No mouse', maker: '', shape: S.own([]), here: false, link: 'Cable', battery: null, charging: false, controls: [], keys: {}, came: {}, dpi: { now: 1000, min: 1000, max: 1000, step: 0 }, can: {} };
+
 /** What stands for it in a list: what it does when it is pressed, or turned. */
 export const mainWay = (k: Control): Way => k.ways[0];
 export const canMove = (k: Control) => k.ways.includes('up');
 
-/** What would fit well, for places where nothing is yet. */
+// What would fit well, for places where nothing is yet -----------------------------------------------------------------------------------
 const FITS: Record<string, Partial<Record<Way, string[]>>> = {
   right: { press: ['right-click'], up: ['mission-control'], down: ['app-expose'], left: ['space-left'], right: ['space-right'] },
   wheel: { press: ['middle-click', 'mission-control'], up: ['tile-fill'], down: ['minimize'], left: ['tile-left'], right: ['tile-right'] },
@@ -153,8 +167,6 @@ const FITS: Record<string, Partial<Record<Way, string[]>>> = {
   mode: { press: ['dpi-cycle', 'precise', 'mute'], up: ['volume-up'], down: ['volume-down'], left: ['previous-track'], right: ['next-track'] },
   pad: { press: ['apps', 'play-pause', 'screenshot-region', 'emoji'] },
   thumb: { roll: ['dial-side', 'dial-volume', 'dial-zoom'], press: ['play-pause', 'mute', 'middle-click'] },
-  ring: { roll: ['dial-scroll', 'dial-volume', 'dial-zoom'] },
-  swipe: { roll: ['dial-spaces', 'dial-tabs', 'dial-side'] },
 };
 /** What suits a way by itself: what goes left, goes left. */
 const GOES: Partial<Record<Way, string[]>> = {
@@ -165,15 +177,6 @@ const GOES: Partial<Record<Way, string[]>> = {
   right: ['space-right', 'forward', 'next-tab', 'next-track', 'tile-right'],
   roll: ['dial-volume', 'dial-zoom', 'dial-tabs'],
 };
-const PAGES: Partial<Record<Way, string[]>> = { press: ['reopen-tab', 'new-tab', 'close-tab'], up: ['new-tab', 'home'], down: ['close-tab', 'end'], left: ['back', 'previous-tab'], right: ['forward', 'next-tab'], roll: ['dial-tabs', 'dial-zoom'] };
-const SONGS: Partial<Record<Way, string[]>> = { press: ['play-pause', 'next-track', 'mute'], up: ['volume-up'], down: ['volume-down'], left: ['previous-track'], right: ['next-track'], roll: ['dial-volume', 'dial-tracks'] };
-/** And what is done most in an app. */
-const IN: Record<string, Partial<Record<Way, string[]>>> = {
-  safari: PAGES, zen: PAGES, music: SONGS, stremio: SONGS,
-  blender: { press: ['undo', 'redo', 'save'], up: ['zoom-in'], down: ['zoom-out'], left: ['undo'], right: ['redo'], roll: ['dial-zoom', 'dial-undo'] },
-  imovie: { press: ['play-pause', 'cut', 'undo'], up: ['zoom-in'], down: ['zoom-out'], left: ['undo'], right: ['redo'], roll: ['dial-zoom', 'dial-side'] },
-  office: { press: ['copy', 'paste-plain', 'undo'], up: ['home'], down: ['end'], left: ['undo'], right: ['redo'], roll: ['dial-zoom', 'dial-undo'] },
-  code: { press: ['find', 'terminal', 'save'], up: ['home'], down: ['end'], left: ['previous-tab', 'undo'], right: ['next-tab', 'redo'], roll: ['dial-tabs', 'dial-undo', 'dial-zoom'] },
-};
-export const fits = (control: string, way: Way, app: string): string[] =>
-  [...new Set([...(IN[app]?.[way] ?? []), ...((FITS[control] ?? FITS.back)[way] ?? []), ...(GOES[way] ?? [])])].slice(0, 5);
+/** `kind`: what is done most in an app of that kind. */
+export const fits = (control: string, way: Way, kind?: Partial<Record<Way, string[]>>): string[] =>
+  [...new Set([...(kind?.[way] ?? []), ...((FITS[control] ?? FITS.back)[way] ?? []), ...(GOES[way] ?? [])])].slice(0, 5);

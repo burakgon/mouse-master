@@ -1,18 +1,23 @@
 // The slab of glass that everything about the mouse stands on: its buttons and what they do, one of them and all that it could do,
 // or one of the other things there are to set. It stands beside the desk, or below it where the window is narrow.
 import type { Glass } from './glass/glass';
-import { after, calm, run } from './kit/clock';
-import { h, picture } from './kit/dom';
+import { after, calm, run, time } from './kit/clock';
+import { h } from './kit/dom';
 import { clamp, mix, Spring, type Feel } from './kit/spring';
 import { Seg } from './kit/seg';
 import { job, ICON, WAY } from './icons';
 import { Chain } from './chain';
-import { ACT, doings, inRow, jobs, keysOf, nameOf, nextTo, READY, SETS, stepsOf, type Act, type Ready, type Set_ } from './data/acts';
-import { canMove, fits, mainWay, MOVES, type Control, type Way } from './data/mice';
-import { addApp, app, apps, bound, common, control, get, hostsOf, moreApps, mouse, moveOf, moving, off, owns, pages, removeApp, SAME, same, set, setOf, skill, special, speed, turnApp, under, type Page, type State } from './data/store';
+import { ACT, doings, inRow, jobs, keysOf, nameOf, nextTo, READY, SETS, stepsOf, works, type Act, type Ready, type Set_ } from './data/acts';
+import { keysId, openId } from './data/action';
+import { fetches, iconOf, installed, kindOf } from './data/apps';
+import { keysOf as pressed } from './data/keys';
+import { records } from './data/live';
+import { fits, mainWay, MOVES, type Control, type Way } from './data/mice';
+import { addApp, app, apps, bound, common, control, feels, get, hostsOf, mouse, moveOf, moving, off, owns, pages, pointOf, removeApp, SAME, sameAll, set, setOf, skill, special, speed, turnApp, under, type At, type State } from './data/store';
+import { say } from './host';
 import { Lens } from './ui/lens';
-import { menu } from './ui/menu';
-import { lives, setting, writes, type Row } from './ui/rows';
+import { menu, type Item } from './ui/menu';
+import { lives, listens, setting, writes, type Row } from './ui/rows';
 import type { Drips } from './drips';
 import { arrives } from './voice';
 
@@ -31,13 +36,16 @@ export interface Ears {
   /** For which app all of it counts. */
   shows(id: string): void;
   born(): void;
-  /** The lines of a page; how it feels to hold a button and move; how something turns; how fast the pointer is in an app. */
-  rows(at: Page | 'settings'): Row[];
+  /** The lines of a page; those that stand above the buttons as long as something is in the way; and what is there without any mouse. */
+  rows(at: At): Row[];
+  first(): Row[];
+  empty(): Row[];
+  /** How it feels to hold a button and move; how something turns; how fast the pointer is in an app. */
   feels(k: Control): Row[];
   turns(k: Control): Row[];
   speed(): Row[];
 }
-type At = () => readonly [number, number];
+type Place = () => readonly [number, number];
 const GROW: Feel = [17, 0.8];
 /** What the hand does, in a word. */
 export const SAYS: Record<Way, string> = { press: 'Press', up: 'Up', down: 'Down', left: 'Left', right: 'Right', roll: 'Turn' };
@@ -177,7 +185,7 @@ export class Column {
     return this.on.to > 0;
   }
   /** What stands in this row comes as a drop from there. Until that has landed the row is empty. */
-  comes(id: string, from: At, wait = 0, high = 0.4, left?: () => void) {
+  comes(id: string, from: Place, wait = 0, high = 0.4, left?: () => void) {
     const el = this.layer?.querySelector<HTMLElement>(`[data-id='${id}']`);
     if (!el) return;
     el.classList.add('wait');
@@ -281,10 +289,17 @@ export class Column {
   retext(from?: HTMLElement) {
     const [s, was] = [get(), this.was];
     this.was = s;
-    if ((s.at === 'home' || s.at === 'part') && (s.app !== was.app || s.added !== was.added || s.less !== was.less || s.each !== was.each || s.offs !== was.offs)) this.appRow(s);
-    if (s.at === 'home') this.values(this.home(s));
+    if ((s.at === 'home' || s.at === 'part') && (s.app !== was.app || s.sets !== was.sets || s.lights !== was.lights)) this.appRow(s);
+    // What is in the way comes and goes by itself, and so does an update.
+    const asks = (x: State) => [x.hears, x.presses, x.rivals.length, !mouse(x).id].join();
+    const tells = (x: State) => JSON.stringify([x.hears, x.presses, x.update?.phase, x.update?.available, x.update?.progress, x.paused, x.start]);
+    if ((s.at === 'home' && asks(s) !== asks(was)) || (s.at === 'settings' && tells(s) !== tells(was) && !this.body.querySelector('.held, .ask'))) return void this.again();
+    if (!mouse(s).id && s.at === 'home') return;
+    if (s.at === 'home') (this.rows = []), this.values(this.home(s));
     else if (s.at === 'part' && s.many) this.links(s);
     else if (s.at === 'part' && s.app !== was.app) this.fill(s, 'swap'), this.fit();
+    // While something is being written into a line it stays as it is.
+    else if (this.body.querySelector('.act input, .act .keys')) return;
     else if (s.at === 'part') {
       const k = control(s.open);
       if (k && s.way === 'moves') {
@@ -321,11 +336,11 @@ export class Column {
     bar.className = `bar ${s.at}`;
     this.title?.remove(), this.chain.el.remove();
     this.title = null;
-    const row = (s.at === 'home' || s.at === 'part') && s.each;
+    const row = (s.at === 'home' || s.at === 'part') && s.each && !!mouse(s).id;
     if (!row) this.apps?.parentElement?.remove(), (this.apps = null), this.app_.to(null);
     else if (!this.apps || !this.apps.isConnected) {
       this.apps = h('div.apps', { role: 'radiogroup', 'aria-label': 'For which app', onscroll: () => this.runs() });
-      const plus = h('button.app.plus', { type: 'button', 'aria-label': 'Add an app', title: 'Add an app', onclick: (e: MouseEvent) => menu(e.currentTarget as HTMLElement, moreApps().map((a) => ({ label: a.name, image: picture(a.icon!), run: () => (addApp(a.id), this.ears.shows(a.id)) })), 'Look for an app') }, h('i.sign', { html: ICON.plus }));
+      const plus = h('button.app.plus', { type: 'button', 'aria-label': 'Add an app', title: 'Add an app', onpointerenter: () => void installed(), onclick: (e: MouseEvent) => void this.adds(e.currentTarget as HTMLElement) }, h('i.sign', { html: ICON.plus }));
       bar.replaceChildren(h('div.which', null, this.apps, plus, h('span.space'), h('button.round.more', { type: 'button', 'aria-label': 'More about this app', onclick: (e: MouseEvent) => this.about(e.currentTarget as HTMLElement) }, h('i', { html: ICON.dots }))));
       this.appRow(s);
     } else if (other) this.appRow(s);
@@ -368,23 +383,33 @@ export class Column {
     else if (depth(s) === 2) set({ way: control(s.open)?.turns ? 'roll' : 'moves' });
     else if (s.at === 'part' || s.at === 'settings') set({ at: 'home', open: null, way: 'press' });
   }
+  /** Another app gets a setup of its own. The one that was just in use comes first. */
+  private async adds(from: HTMLElement) {
+    const all = await installed();
+    const { front } = get();
+    const has = new Set(apps().flatMap((a) => a.ids).map((id) => id.toLowerCase()));
+    const list = [...all.filter((a) => a.id === front?.id), ...all.filter((a) => a.id !== front?.id)].filter((a) => !has.has(a.id.toLowerCase()));
+    if (!list.length && front && !has.has(front.id.toLowerCase())) list.push(front);
+    menu(from, list.length ? list.map((a) => ({ label: a.name, image: iconOf([a.id], 20), run: () => this.ears.shows(addApp(a)) })) : [{ label: 'No app was found', run() {} }], 'Look for an app');
+  }
   /** For which app it all counts. */
   private appRow(s: State) {
     const el = this.apps;
     if (!el) return;
     const all = apps(s);
-    const is = all.map((a) => a.id).join();
+    const is = all.map((a) => a.id + a.name).join();
     if (el.dataset.is !== is) {
       el.dataset.is = is;
+      fetches(all);
       el.replaceChildren(
-        ...all.map((a) => h('button.app', { type: 'button', role: 'radio', 'data-id': a.id, title: a.name, onclick: () => this.ears.shows(a.id) }, a.icon ? h('img.sign', { src: picture(a.icon), alt: '', width: 22, height: 22, draggable: false }) : h('i.sign', { html: ICON.all }), h('span', null, h('b', null, a.name)))),
+        ...all.map((a) => h('button.app', { type: 'button', role: 'radio', 'data-id': a.id, title: a.name, onclick: () => this.ears.shows(a.id) }, a.ids.length ? iconOf(a.ids, 22, 'sign') : h('i.sign', { html: ICON.all }), h('span', null, h('b', null, a.name)))),
       );
     }
     const k = s.at === 'part' ? control(s.open) : undefined;
     for (const b of el.querySelectorAll<HTMLElement>('.app')) {
       const id = b.dataset.id!;
       b.classList.toggle('on', id === s.app), b.setAttribute('aria-checked', String(id === s.app));
-      b.classList.toggle('off', s.offs.includes(id));
+      b.classList.toggle('off', !all.find((a) => a.id === id)!.on);
       // Whoever looks at one button sees in which apps that does something of its own.
       b.classList.toggle('plain', !!k && id !== 'all' && !special(k, { ...s, app: id }));
     }
@@ -415,7 +440,7 @@ export class Column {
     const is = off(s);
     menu(from, [
       { label: is ? `Turn on in ${a.name}` : `Turn off in ${a.name}`, sign: ICON.power, run: () => turnApp(a.id, is) },
-      ...(is || !owns(a, s) ? [] : [{ label: 'Same as everywhere', sign: ICON.undo, run: () => mouse(s).controls.forEach((k) => special(k, get()) && same(k.id, k.ways, canMove(k) ? 'moves' : mainWay(k))) }]),
+      ...(is || !owns(a, s) ? [] : [{ label: 'Same as everywhere', sign: ICON.undo, run: () => sameAll() }]),
       { label: `Remove ${a.name}`, sign: ICON.trash, run: () => removeApp(a.id) },
     ]);
   }
@@ -446,41 +471,36 @@ export class Column {
     return all.map(setting);
   }
   private list(s: State): (HTMLElement | null)[] {
+    if (s.at === 'learn') return [];
+    if (!mouse(s).id && s.at !== 'settings' && s.at !== 'news') return this.sets(this.ears.empty());
     if (s.at === 'home') return this.home(s);
-    if (s.at === 'learn') return [...this.parts(s), this.slot(s)];
     if (s.at !== 'part') return this.sets(this.ears.rows(s.at));
     const k = control(s.open);
     if (!k) return this.sets(this.ears.speed());
     if (s.many) return this.then(k, s);
     return s.way === 'moves' ? this.moves(k, s) : s.way === 'roll' ? this.dials(k, s) : this.acts(k, s.way, s);
   }
-  /** The buttons of this mouse, as one would tell them: the large ones first, then what is around them. Those that a hand has found stay as it found them. */
+  /** The buttons of this mouse, as one would tell them: the large ones first, then what is around them. */
   parts(s: State): HTMLElement[] {
-    const order = ['left', 'right', 'wheel', 'mode', 'gesture', 'forward', 'back'];
-    const rank = (k: Control) => (s.mouse === 'mine' ? 0 : order.indexOf(k.id) + 1 || 90);
-    const icon = app(s).icon;
-    return [...mouse(s).controls].sort((a, b) => rank(a) - rank(b)).map((k) => {
+    return mouse(s).controls.map((k) => {
       const d = does(k, s);
-      return this.row_({ id: k.id, name: k.name, value: d.name, sign: job(d.id, 18), also: d.also, go: () => set({ at: 'part', open: k.id, way: mainWay(k) }), over: 'part', dim: s.app !== 'all' && !d.own, fixed: k.fixed, only: d.own && icon ? picture(icon) : '' });
+      return this.row_({ id: k.id, name: k.name, value: d.name, sign: job(d.id, 18), also: d.also, go: () => set({ at: 'part', open: k.id, way: mainWay(k) }), over: 'part', dim: s.app !== 'all' && !d.own, fixed: k.fixed, only: d.own });
     });
   }
-  /** The place for the next one. */
-  private slot(s: State): HTMLElement {
-    const n = mouse(s).controls.length;
-    return h('div.row.slot', { 'data-id': 'slot' }, h('b', null, s.at === 'home' ? 'Another button? Press it' : n < 3 ? 'Press the next one' : 'Any more? Press them'));
-  }
   private home(s: State): HTMLElement[] {
-    const all = this.parts(s);
-    if (s.mouse === 'mine') all.push(this.slot(s));
+    const all = [...this.sets(this.ears.first()), ...this.parts(s)];
+    // The system tells of a button only once it was pressed.
+    if (mouse(s).plain && mouse(s).here && !mouse(s).controls.some((k) => k.id.startsWith('k'))) all.push(h('div.row.slot', { 'data-id': 'slot' }, h('b', null, 'Another button? Press it')));
     // How fast the pointer is everywhere has a page of its own.
     if (s.app !== 'all' && skill(s)('speed')) {
       const { dpi, own } = speed(s);
-      all.push(this.row_({ id: 'speed', name: 'Pointer speed', value: dpi.toLocaleString('en'), sign: ICON.pointer, go: () => set({ at: 'part', open: 'speed', way: 'press' }), over: 'part', dim: !own, only: own ? picture(app(s).icon!) : '' }));
+      all.push(this.row_({ id: 'speed', name: 'Pointer speed', value: dpi.toLocaleString('en'), sign: ICON.pointer, go: () => set({ at: 'part', open: 'speed', way: 'press' }), over: 'part', dim: !own, only: own }));
     }
     return all;
   }
-  private row_(r: { id: string; name: string; value: string; sign: string; also?: string; go: () => void; over: Over; dim?: boolean; fixed?: boolean; only?: string }): HTMLElement {
-    const el = h('button.row', { type: 'button', 'data-id': r.id, 'data-over': r.over, disabled: r.fixed, onclick: r.go }, h('b', null, r.name), r.only ? h('img.only', { src: r.only, alt: `Only in ${app().name}`, width: 15, height: 15, draggable: false }) : null, h('span.val', null, h('em', null, r.value)), r.also ? h('i.also', { title: `Held and moved: ${r.also}`, html: ICON.moves }) : null, h('i.sign', { html: r.sign }));
+  /** `only`: it is so only in this app. */
+  private row_(r: { id: string; name: string; value: string; sign: string; also?: string; go: () => void; over: Over; dim?: boolean; fixed?: boolean; only?: boolean }): HTMLElement {
+    const el = h('button.row', { type: 'button', 'data-id': r.id, 'data-over': r.over, disabled: r.fixed, onclick: r.go }, h('b', null, r.name), r.only && app().ids.length ? iconOf(app().ids, 15, 'only', `Only in ${app().name}`) : null, h('span.val', null, h('em', null, r.value)), r.also ? h('i.also', { title: `Held and moved: ${r.also}`, html: ICON.moves }) : null, h('i.sign', { html: r.sign }));
     el.classList.toggle('dim', !!r.dim);
     return el;
   }
@@ -488,17 +508,18 @@ export class Column {
   private values(next: HTMLElement[], from?: HTMLElement) {
     const { layer } = this;
     if (!layer) return;
+    next = next.filter((el) => el.classList.contains('row'));
     const now = [...layer.querySelectorAll<HTMLElement>('.row[data-id]')];
     // In an app there is one line more.
     const [had, has] = [new Set(now.map((el) => el.dataset.id)), new Map(next.map((el) => [el.dataset.id!, el]))];
     for (const el of now) if (!has.has(el.dataset.id!)) el.remove();
     let last: HTMLElement | null = null;
     for (const el of next) {
-      if (!had.has(el.dataset.id)) last ? last.after(el) : layer.prepend(el), el.classList.add('news');
+      if (!had.has(el.dataset.id)) last ? last.after(el) : now[0] ? now[0].before(el) : layer.append(el), el.classList.add('news');
       last = had.has(el.dataset.id) ? now.find((x) => x.dataset.id === el.dataset.id)! : el;
     }
     if (had.size !== has.size || [...had].some((id) => !has.has(id!))) this.fit();
-    const tail = (el: HTMLElement) => [el.querySelector('.val')?.textContent, el.querySelector('.also')?.getAttribute('title'), el.querySelector('.only')?.getAttribute('src')].join();
+    const tail = (el: HTMLElement) => [el.querySelector('.val')?.textContent, el.querySelector('.also')?.getAttribute('title'), el.querySelector<HTMLElement>('.only')?.dataset.app].join();
     let i = 0;
     for (const el of now) {
       const to = has.get(el.dataset.id!);
@@ -528,9 +549,9 @@ export class Column {
     }
     for (const q of ['.only', '.also']) {
       const [x, y] = [el.querySelector(q), to.querySelector(q)];
-      if (x && y) x.replaceWith(y.cloneNode(true));
+      if (x && y) x.replaceWith(y);
       else if (x) x.remove();
-      else if (y) (q === '.only' ? a.before(y.cloneNode(true)) : a.after(y.cloneNode(true)));
+      else if (y) (q === '.only' ? a.before(y) : a.after(y));
     }
     const sign = el.querySelector<HTMLElement>('.sign')!;
     sign.innerHTML = to.querySelector('.sign')!.innerHTML;
@@ -548,7 +569,7 @@ export class Column {
     el.classList.toggle('now', this.plain(k, s));
     return el;
   }
-  private plain = (k: Control, s: State) => (s.way === 'moves' ? !MOVES.some((w) => bound(k.id, w, s).own) && !Object.keys(s.moves[s.mouse]?.[s.app]?.[k.id] ?? {}).length : !bound(k.id, s.way, s).own);
+  private plain = (k: Control, s: State) => (s.way === 'moves' ? !MOVES.some((w) => bound(k.id, w, s).own) && !feels(k.id, s) : !bound(k.id, s.way, s).own);
   /** What it does when it is held and moved: four jobs that belong together, or four of one's own, and how that feels. */
   private moves(k: Control, s: State): (HTMLElement | null)[] {
     const chips = h('div.set.chips.wide', { 'data-id': 'sets', role: 'group', 'aria-label': 'All four at once' }, h('span.many', null, [...SETS, null].map((x) => h('button.chip', { type: 'button', 'data-id': x?.id ?? 'none', 'data-over': 'set', onclick: (e: MouseEvent) => this.ears.takes(x, e.currentTarget as HTMLElement) }, h('i', { html: job(x?.sign ?? 'nothing', 17) }), h('span', null, x?.short ?? x?.name ?? 'Off')))));
@@ -564,13 +585,13 @@ export class Column {
   private ways(k: Control, s: State): HTMLElement[] {
     return MOVES.map((w) => {
       const b = bound(k.id, w, s);
-      return this.row_({ id: w, name: SAYS[w], value: none(b.id) ? 'Nothing' : nameOf(b.id, s.os), sign: WAY[w], go: () => set({ way: w }), over: 'way', dim: none(b.id) || (s.app !== 'all' && !b.own), only: s.app !== 'all' && b.own ? picture(app(s).icon!) : '' });
+      return this.row_({ id: w, name: SAYS[w], value: none(b.id) ? 'Nothing' : nameOf(b.id, s.os), sign: WAY[w], go: () => set({ way: w }), over: 'way', dim: none(b.id) || (s.app !== 'all' && !b.own), only: b.own });
     });
   }
   /** What it does when it is turned. */
   private dials(k: Control, s: State): (HTMLElement | null)[] {
     const now = bound(k.id, 'roll', s);
-    const all = jobs(s.os, true, () => true).filter((a) => (a.id !== 'dial-scroll' || k.id === 'ring') && (a.id !== 'dial-side' || k.id !== 'ring') && (a.id !== 'dial-native' || k.id !== 'ring'));
+    const all = jobs(s.os, true, () => true);
     const is = now.own || s.app === 'all' ? now.id : SAME;
     const two = now.id === 'dial-two' ? (['left', 'right'] as const).map((w, i) => {
       const b = bound(k.id, w, s);
@@ -587,8 +608,9 @@ export class Column {
     el.classList.toggle('now', on);
     return el;
   }
-  /** Every computer it can go to is a job of its own. */
-  private each = (all: Act[], s: State) => all.flatMap((a) => (a.id === 'host' ? hostsOf(s).names.flatMap((n, i) => (n ? [{ ...a, id: `host|${i + 1}` }] : [])) : [a]));
+  /** Every computer it can go to is a job of its own, and so is every speed there is to choose from. */
+  private each = (all: Act[], s: State) =>
+    all.flatMap((a) => (a.id === 'host' ? hostsOf(s).names.flatMap((n, i) => (n ? [{ ...a, id: `host|${i + 1}` }] : [])) : a.id === 'dpi' ? [...pointOf(s).steps].sort((x, y) => x - y).map((n) => ({ ...a, id: `dpi|${n}` })) : [a]));
   /** All the others, under what they have to do with. */
   private groups(all: Act[], top: string[], is: string | undefined, s: State): HTMLElement[] {
     const out: HTMLElement[] = [];
@@ -629,20 +651,22 @@ export class Column {
     const now = bound(k.id, way, s);
     const is = now.own || s.app === 'all' ? now.id : SAME;
     const looks = this.find.trim();
-    const came = (mouse(s).came ?? mouse(s).binds)[k.id]?.[way];
-    const first = [...new Set([...(came && !none(came) ? [came] : []), ...fits(k.id, way, s.app)])];
+    const came = mouse(s).came[k.id]?.[way];
+    const first = [...new Set([...(came && !none(came) ? [came] : []), ...fits(k.id, way, kindOf(app(s))?.fits)])];
     const all = this.each(jobs(s.os, false, skill(s), looks, first), s);
     if (looks) return all.length ? all.map((a) => this.act(a.id, is, s)) : [h('p.none', null, 'Nothing by that name.'), this.act('keys', is, s)];
-    const has = now.id && !none(now.id) ? (now.id.startsWith('host|') ? now.id : now.id.split('|')[0]) : null;
-    const top = [...new Set([...(has && has !== came ? [has] : []), ...first, 'nothing'])].filter((id) => ACT.has(id.split('|')[0]));
-    return [this.everywhere(k, s), h('p', null, 'Suggested'), ...top.map((id) => this.act(id, is, s, id === came)), ...READY.filter((r) => way === 'press' && r.on.includes(k.id) && !stepsOf(is).length).map((r) => this.ready(r, true)), ...this.groups(all, top, is, s)];
+    const has = now.id && !none(now.id) ? (/^(host|dpi)\|/.test(now.id) ? now.id : now.id.split('|')[0]) : null;
+    const top = [...new Set([...(has && has !== came ? [has] : []), ...first.filter((id) => works(id, s.os)), 'nothing'])];
+    return [this.everywhere(k, s), h('p', null, 'Suggested'), ...top.map((id) => this.act(id, is, s, id === came)), ...READY.filter((r) => way === 'press' && r.on.includes(k.id) && !stepsOf(is).length && r.ids.every((id) => id.includes('|') || works(id, s.os))).map((r) => this.ready(r, true)), ...this.groups(all, top, is, s)];
   }
   private marks(s: State) {
     const k = control(s.open);
     if (!k || s.way === 'moves') return;
     const b = bound(k.id, s.way, s);
     const id = b.own || s.app === 'all' ? (b.id ?? 'nothing') : SAME;
-    const is = id.startsWith('host|') || this.find_(id) ? id : id.split('|')[0];
+    const is = /^(host|dpi)\|/.test(id) || this.find_(id) ? id : id.split('|')[0];
+    // Something that was only one of many before has to say what it does now.
+    if (id.includes('|') && is !== id && this.find_(is)?.querySelector('b')?.textContent !== nameOf(id, s.os)) return void this.again();
     for (const el of this.layer?.querySelectorAll<HTMLElement>('.act') ?? []) el.classList.toggle('now', el.dataset.id === is);
     // Two of one's own have to be chosen, too.
     if (s.way === 'roll' && (b.id === 'dial-two') !== !!this.find_('left')) this.again();
@@ -690,7 +714,7 @@ export class Column {
   /** Whoever presses twice out of habit means it once: where one comes after the other there is something else below the pointer by now. */
   private twice(): boolean {
     const was = this.picked;
-    this.picked = performance.now();
+    this.picked = time();
     return get().many && this.picked - was < 300;
   }
   private pick(id: string, row: HTMLElement) {
@@ -699,23 +723,44 @@ export class Column {
     const a = ACT.get(id.split('|')[0])!;
     if (!a.asks) return this.ears.take(id);
     if (a.asks === 'several') return set({ many: true });
-    // It has to be told which keys, or what to type.
-    if (row.querySelector('input')) return;
-    const mac = get().os === 'mac';
-    const hint = { keys: 'Press the keys', text: 'Type it here', open: 'App, file or website', run: a.id === 'shortcut' ? 'Name of the shortcut' : 'Command' }[a.asks];
+    // It has to be told which keys, what to type, or which of many.
+    if (row.querySelector('input, .keys')) return;
     const words = row.querySelector<HTMLElement>('b')!;
-    writes(words, {
-      hint, name: a.name,
-      keys: a.asks !== 'keys' ? undefined : (e) => {
-        if (['Meta', 'Shift', 'Control', 'Alt'].includes(e.key)) return null;
-        const k = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : (({ ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Enter: '↩', Escape: 'esc', Backspace: '⌫', Tab: '⇥' }) as Record<string, string>)[e.key] ?? e.key;
-        return [e.ctrlKey && (mac ? '⌃' : 'Ctrl'), e.altKey && (mac ? '⌥' : 'Alt'), e.shiftKey && (mac ? '⇧' : 'Shift'), e.metaKey && (mac ? '⌘' : 'Meta'), k].filter(Boolean).join(' ');
-      },
-    }, (v) => {
-      if (!v) return;
-      const own = `${a.id}|${v}`;
+    const takes = (own: string) => {
+      if (!own) return;
       words.textContent = nameOf(own, get().os);
       this.ears.take(own);
-    });
+    };
+    if (a.asks === 'keys') return listens(words, 'Press the keys', this.hears, takes);
+    if (a.asks === 'open') return void this.opens(row, words, takes);
+    if (a.asks === 'shortcut') return void this.shortcuts(row, takes);
+    writes(words, { hint: a.asks === 'text' ? 'Type it here' : 'Command', name: a.name }, (v) => takes(v && `${a.id}|${v}`));
+  }
+  /** The next keys, from the window where it can tell them, and from the page everywhere else. */
+  private hears = (tell: (says: string, id: string | null) => void) => {
+    let on = true;
+    const key = (e: KeyboardEvent) => {
+      e.preventDefault(), e.stopPropagation();
+      const k = pressed(e, get().os);
+      if (k) tell(k.display!, keysId(k));
+    };
+    void records((k, only) => on && tell(k.display ?? '', only ? null : keysId(k))).then((does) => on && !does && addEventListener('keydown', key, true));
+    return () => ((on = false), removeEventListener('keydown', key, true), void records(null));
+  };
+  /** An app, a file or a page of the web. */
+  private async opens(row: HTMLElement, words: HTMLElement, takes: (id: string) => void) {
+    const all = await installed();
+    const page = (v: string) => (/^[a-z][a-z0-9+.-]*:/i.test(v) || v.startsWith('/') || v.startsWith('~') ? v : `https://${v}`);
+    const items: Item[] = [
+      { label: 'A page of the web', sign: ICON.all, run: () => writes(words, { hint: 'Its address', name: 'Address' }, (v) => takes(v && openId(page(v)))) },
+      { label: 'A file or a folder', sign: ICON.find, run: () => void say({ cmd: 'pick', name: 'file' }).then((r) => takes(r.ok && r.text ? openId(r.text) : '')) },
+      ...all.map((x) => ({ label: x.name, image: iconOf([x.id], 20), run: () => takes(openId(x.id)) })),
+    ];
+    menu(row.querySelector<HTMLElement>('.sign') ?? row, items, 'Look for an app');
+  }
+  private async shortcuts(row: HTMLElement, takes: (id: string) => void) {
+    const r = await say({ cmd: 'shortcuts' });
+    const all = r.ok && r.text ? (JSON.parse(r.text) as string[]) : [];
+    menu(row.querySelector<HTMLElement>('.sign') ?? row, all.length ? all.map((x) => ({ label: x, run: () => takes(`shortcut|${x}`) })) : [{ label: 'There is none in the Shortcuts app yet', run() {} }], 'Look for a shortcut');
   }
 }

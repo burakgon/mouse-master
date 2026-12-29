@@ -1,22 +1,19 @@
-// What the window knows, and what is kept until next time.
+// What the window knows. How a mouse is set belongs to the agent: here is always what it has said last, and whatever is changed
+// is sent back to it at once (live.ts).
+import type { Config, DeviceConfig, General, HardwareState, Update } from '../../../contract/types';
 import { ACT, called, SETS, type Os, type Set_, type Skill } from './acts';
-import { APPS, MORE, type App } from './apps';
-import { canMove, learnt, mainWay, MICE, MOUSE, MOVES, resembles, type Control, type Mouse, type Way } from './mice';
+import { ALL, type App } from './apps';
+import { canMove, mainWay, MOVES, NONE, type Control, type Mouse, type Way } from './mice';
+import { back as laid, CALM, page, setup, slower, slowOf, turned, type Knob, type Move, type Other, type Page as Was_ } from './setup';
 
+export type { Move } from './setup';
 /** What can be known and set about a mouse, in the order in which it is shown. */
 export type Page = 'home' | 'pointer' | 'scrolling' | 'computers' | 'haptics' | 'about';
-export type At = Page | 'part' | 'settings' | 'learn';
+export type At = Page | 'part' | 'settings' | 'news' | 'learn';
 /** What a hand does with a button; `moves` stands for all four ways it can go while it holds it down. */
 export type Doing = Way | 'moves';
-type Binds = Record<string, Record<string, Partial<Record<Way, string>>>>;
-/** For each mouse, for each app, for each button. */
-type For<T> = Record<string, Record<string, Record<string, Partial<T>>>>;
-export interface WheelSet { smooth: boolean; way: 'natural' | 'standard' | 'pad'; speed: number; pull: number; free: boolean; lets: boolean; soon: number; force: number }
+export interface WheelSet { smooth: boolean; way: 'natural' | 'standard' | 'pad'; flip: boolean; speed: number; pull: number; free: boolean; lets: boolean; soon: number; force: number }
 export interface PointSet { dpi: number; steps: number[]; slow: number; hz: number; here: boolean }
-/** How it feels to hold a button down and move. */
-export interface Move { mode: 'ways' | 'page' | 'zoom'; speed: number; drag: boolean; far: number; late: boolean; tall: boolean; wide: boolean }
-/** How a wheel for the thumb turns. */
-export interface Turn { speed: number; back: boolean }
 export interface Taps { on: boolean; force: number }
 /** `here`: which of them is this computer. */
 export interface Hosts { names: string[]; at: number; here: number }
@@ -29,14 +26,17 @@ export interface State {
   many: boolean;
   mouse: string;
   app: string;
-  /** The mice that are really connected, the newest first, if the computer has said which ones. */
-  real: string[];
-  /** Those that a Mouse Master on this computer knows, and that are not connected now. */
-  near: string[];
-  /** So often something about them has turned out to be different. */
-  heard: number;
-  // Kept
+
+  // What the agent has said
+  /** Those that are connected first. */
+  mice: Mouse[];
+  /** How each of them is set, and what it says itself about how it is. */
+  sets: Record<string, DeviceConfig>;
+  now: Record<string, HardwareState>;
   os: Os;
+  desktop: string;
+  /** Nobody answers just now. */
+  lost: boolean;
   paused: boolean;
   start: boolean;
   menu: boolean;
@@ -51,56 +51,42 @@ export interface State {
   /** What the system lets it do: hear the mouse, and press keys. */
   hears: boolean;
   presses: boolean;
+  version: string;
+  update: Update | null;
+  /** The version that was here before, until somebody has looked at what is new. */
+  news: string | null;
+  /** Others that want the mouse for themselves. */
+  rivals: { id: string; name: string }[];
+  /** The app that was in front before this window. */
+  front: { id: string; name: string } | null;
+  /** To which computer a mouse has gone from here. */
+  went: Record<string, number>;
+  /** The colour of an app is known now. */
+  lights: number;
+  /** What somebody is just calling this mouse, letter by letter. */
+  calls: string | null;
+
+  // Kept by the window itself
   met: boolean;
   knows: boolean;
-  /** The app that runs here has said how it is set. */
-  told: boolean;
-  /** The buttons a hand has found on a mouse that nobody knew. */
-  found: string[] | null;
-  /** What somebody calls a mouse. */
-  names: Record<string, string>;
-  /** What it looks like, where nobody else knows it. */
-  looks: Record<string, string>;
-  /** Mice that somebody wants to see no more. */
-  gone: string[];
-  added: string[];
-  /** Apps that were taken away, and those that are turned off for a while. */
-  less: string[];
-  offs: string[];
-  binds: Record<string, Binds>;
-  moves: For<Move>;
-  turns: For<Turn>;
-  /** The pointer is slower or faster in an app. */
-  speeds: Record<string, Record<string, number>>;
-  wheel: Record<string, Partial<WheelSet>>;
-  point: Record<string, Partial<PointSet>>;
-  taps: Record<string, Partial<Taps>>;
-  hosts: Record<string, Partial<Hosts>>;
 }
 const first: State = {
-  at: 'home', open: null, way: 'press', many: false, mouse: 'racer', app: 'all', real: [], near: [], heard: 0,
-  os: /Linux|X11/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? 'linux' : 'mac', paused: false, start: true, menu: true, level: false, screen: true, low: true, lowAt: 15, sounds: true, each: true, newer: true, hears: true, presses: true,
-  met: false, knows: false, told: false, found: null, names: {}, looks: {}, gone: [], added: [], less: [], offs: [], binds: {}, moves: {}, turns: {}, speeds: {}, wheel: {}, point: {}, taps: {}, hosts: {},
+  at: 'home', open: null, way: 'press', many: false, mouse: '', app: 'all',
+  mice: [], sets: {}, now: {}, os: /Linux|X11/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? 'linux' : 'mac', desktop: '', lost: false,
+  paused: false, start: true, menu: true, level: false, screen: true, low: true, lowAt: 15, sounds: true, each: true, newer: true, hears: true, presses: true,
+  version: '', update: null, news: null, rivals: [], front: null, went: {}, lights: 0, calls: null, met: false, knows: false,
 };
-const KEEP = 'mouse-master-7';
-const KEPT = ['mouse', 'os', 'paused', 'start', 'menu', 'level', 'screen', 'low', 'lowAt', 'sounds', 'each', 'newer', 'hears', 'presses', 'met', 'knows', 'told', 'found', 'names', 'looks', 'gone', 'added', 'less', 'offs', 'binds', 'moves', 'turns', 'speeds', 'wheel', 'point', 'taps', 'hosts'] as const;
+const KEEP = 'mouse-master';
+const KEPT = ['mouse', 'met', 'knows', 'os', 'sounds'] as const;
 const read = (): Partial<State> => {
   try {
-    const now = localStorage.getItem(KEEP);
-    if (now) return JSON.parse(now);
-    // Whoever has been here before does not have to begin again.
-    const { mouse, os, sounds, met, found } = JSON.parse(localStorage.getItem('mouse-master-6') ?? '{}');
-    return JSON.parse(JSON.stringify({ mouse, os, sounds, met, found }));
+    return JSON.parse(localStorage.getItem(KEEP) ?? '{}');
   } catch {
     return {};
   }
 };
 let state: State = { ...first, ...read() };
-learnt(state.found, state.looks.mine);
-if (!state.met) state = { ...state, mouse: 'mine', at: 'learn' };
-/** The one that was chosen last, if nobody knows of it yet: it is one that is really there. */
-export const wanted = MOUSE.has(state.mouse) ? null : state.mouse;
-if (!MOUSE.has(state.mouse) || (state.mouse === 'mine' && !state.found && state.at !== 'learn')) state.mouse = first.mouse;
+if (!state.met) state = { ...state, at: 'learn' };
 const heard = new Set<(s: State, was: State) => void>();
 let later = 0;
 export const get = () => state;
@@ -124,107 +110,150 @@ export function set(p: Partial<State>, quiet = false) {
   }, 300);
 }
 export const listen = (f: (s: State, was: State) => void) => (heard.add(f), () => void heard.delete(f));
+/** The two meet once more. */
 export function forget() {
   localStorage.removeItem(KEEP);
-  localStorage.removeItem('mouse-master-6');
   location.reload();
 }
 
-// The mice -----------------------------------------------------------------------------------------------------------------------------
-/** The mice there are: those that are really connected first, then the one that was found by hand, then the others. */
-export const shelf = (s = state): Mouse[] => {
-  const first = (m: Mouse) => (s.real.includes(m.id) ? s.real.indexOf(m.id) : s.near.includes(m.id) ? 50 + s.near.indexOf(m.id) : m.id === 'mine' ? 98 : 99);
-  return MICE.filter((m) => (m.id !== 'mine' || s.found?.length) && (!s.gone.includes(m.id) || s.real.includes(m.id))).sort((a, b) => first(a) - first(b));
+/** Whatever is changed here goes out by these. */
+export const out = {
+  /** This mouse is set in another way. `now`: what it will say about itself as soon as it has heard that. */
+  mouse: (_id: string, _now?: HardwareState): void => {},
+  /** And so is the whole app. */
+  general: (_g: General): void => {},
 };
-/** Is it one of one's own, and not one that is only here to be tried? */
-export const ones = (id: string, s = state) => id === 'mine' || s.real.includes(id) || s.near.includes(id);
-export const mouse = (s = state): Mouse => MOUSE.get(s.mouse) ?? MICE[0];
+
+// The mice -----------------------------------------------------------------------------------------------------------------------------
+export const mouse = (s = state): Mouse => s.mice.find((m) => m.id === s.mouse) ?? NONE;
+export const mouseOf = (id: string, s = state) => s.mice.find((m) => m.id === id);
+/** Is it not connected now? */
+export const far = (id = state.mouse, s = state) => !mouseOf(id, s)?.here;
+export const setsOf = (s = state): DeviceConfig => s.sets[s.mouse] ?? EMPTY;
+const EMPTY: DeviceConfig = { settings: {}, bindings: { buttons: {} }, profiles: [] };
+const nowOf = (s = state): HardwareState => s.now[s.mouse] ?? {};
 /** What it is called: what somebody calls it, or what it says itself. */
-export const named = (m: Mouse, s = state): string => s.names[m.id] || m.name;
-/** Its owner says what it looks like. */
-export function looksLike(look: string) {
-  const m = mouse();
-  Object.assign(m, resembles(m.controls.map((k) => k.id), look));
-  set({ looks: { ...state.looks, [m.id]: look } });
-}
+export const named = (m: Mouse, s = state): string => (s.calls !== null && m.id === s.mouse ? s.calls : s.sets[m.id]?.title) || m.name;
 export const control = (id: string | null, s = state): Control | undefined => mouse(s).controls.find((k) => k.id === id);
 /** What this mouse has something to say about. */
 export const pages = (s = state): Page[] => {
-  const { can } = mouse(s);
-  return ['home', 'pointer', 'scrolling', ...(can.hosts ? (['computers'] as const) : []), ...(can.haptics ? (['haptics'] as const) : []), 'about'];
+  const { id, can, dpi } = mouse(s);
+  if (!id) return ['home'];
+  return [
+    'home', ...(dpi.step || can.speed ? (['pointer'] as const) : []), ...(can.smooth || can.way || can.flip || can.pace || can.free ? (['scrolling'] as const) : []),
+    ...(can.hosts ? (['computers'] as const) : []), ...(can.haptics ? (['haptics'] as const) : []), 'about',
+  ];
 };
 /** Under which of them the window is now. */
-export const under = (s = state): Page | null => (s.at === 'part' ? 'home' : s.at === 'settings' || s.at === 'learn' ? null : s.at);
+export const under = (s = state): Page | null => (s.at === 'part' ? 'home' : s.at === 'settings' || s.at === 'learn' || s.at === 'news' ? null : s.at);
 export const skill = (s = state) => (x: Skill): boolean => {
   const m = mouse(s);
   return x === 'free' ? !!m.can.free : x === 'hosts' ? !!m.can.hosts : x === 'speed' ? !!m.dpi.step : m.battery !== null;
 };
 
+// Changes ------------------------------------------------------------------------------------------------------------------------------
+/** Something about this mouse is set in another way. `now`: that is how the mouse will say it is in a moment. */
+export function edit(f: (c: DeviceConfig, m: Mouse) => DeviceConfig, now?: HardwareState, more?: Partial<State>) {
+  const m = mouse();
+  if (!m.id) return;
+  set({ sets: { ...state.sets, [m.id]: f(setsOf(), m) }, ...(now ? { now: { ...state.now, [m.id]: { ...nowOf(), ...now } } } : null), ...more });
+  out.mouse(m.id, now);
+}
+const settings = (p: DeviceConfig['settings'], now?: HardwareState) => edit((c) => ({ ...c, settings: { ...c.settings, ...p } }), now);
+const GENERAL = { paused: 'paused', menu: 'showMenuBarIcon', level: 'showBatteryInMenuBar', screen: 'osd', low: 'notifications', lowAt: 'lowBatteryPercent', sounds: 'sounds', each: 'appProfiles', newer: 'checkForUpdates' } as const;
+type Whole = keyof typeof GENERAL;
+/** Something that counts for the whole app. */
+export function tune(p: Partial<Pick<State, Whole>> & Partial<State>) {
+  set(p);
+  out.general(Object.fromEntries((Object.keys(GENERAL) as Whole[]).flatMap((k) => (k in p ? [[GENERAL[k], p[k]]] : []))));
+}
+export const general = (g: Config['general']): Partial<State> => ({
+  paused: !!g.paused, menu: g.showMenuBarIcon !== false, level: !!g.showBatteryInMenuBar, screen: g.osd !== false, low: g.notifications !== false, lowAt: g.lowBatteryPercent ?? 15, sounds: g.sounds !== false, each: g.appProfiles !== false, newer: g.checkForUpdates !== false,
+});
+/** Nothing: what it says itself. */
+export const rename = (title: string) => edit((c) => (title ? { ...c, title } : (({ title: _, ...rest }) => rest)(c)), undefined, { calls: null });
+export const looksLike = (look: string) => edit((c) => ({ ...c, look }));
+
 // The apps -----------------------------------------------------------------------------------------------------------------------------
-const here = (s: State) => (a: App) => !a.only || a.only === s.os;
-export const apps = (s = state): App[] => (s.each ? [...APPS.filter(here(s)), ...MORE.filter((a) => s.added.includes(a.id) && here(s)(a))].filter((a) => !s.less.includes(a.id)) : APPS.slice(0, 1));
-export const moreApps = (s = state): App[] => [...APPS.filter((a) => s.less.includes(a.id)), ...MORE.filter((a) => !s.added.includes(a.id) || s.less.includes(a.id))].filter(here(s));
-export const app = (s = state): App => apps(s).find((a) => a.id === s.app) ?? APPS[0];
-/** Is it about one app, and not about all of them? Where that is turned off everything is as it is everywhere. */
-const alone = (s: State) => s.app !== 'all' && s.each;
-export const off = (s = state) => alone(s) && s.offs.includes(s.app);
-export function addApp(id: string) {
-  set({ added: MORE.some((a) => a.id === id) ? [...new Set([...state.added, id])] : state.added, less: state.less.filter((x) => x !== id), offs: state.offs.filter((x) => x !== id) });
+const rows = new WeakMap<DeviceConfig, App[]>();
+/** Everywhere, and then every app that has a setup of its own on this mouse. */
+export function apps(s = state): App[] {
+  if (!s.each) return [ALL];
+  const c = setsOf(s);
+  if (!rows.has(c)) rows.set(c, [ALL, ...c.profiles.map((p) => ({ id: p.id, name: p.name || p.apps[0] || 'An app', ids: p.apps, on: p.enabled }))]);
+  return rows.get(c)!;
 }
-export const turnApp = (id: string, on: boolean) => set({ offs: on ? state.offs.filter((x) => x !== id) : [...new Set([...state.offs, id])] });
-export function removeApp(id: string) {
-  const gone = (all: Record<string, Record<string, unknown>>) => Object.fromEntries(Object.entries(all).map(([m, by]) => [m, Object.fromEntries(Object.entries(by).filter(([a]) => a !== id))]));
-  set({ app: state.app === id ? 'all' : state.app, less: [...new Set([...state.less, id])], binds: gone(state.binds) as State['binds'], moves: gone(state.moves) as State['moves'], turns: gone(state.turns) as State['turns'], speeds: gone(state.speeds) as State['speeds'] });
+export const app = (s = state): App => apps(s).find((a) => a.id === s.app) ?? ALL;
+/** Is it about one app, and not about all of them? */
+const alone = (s: State) => app(s).id !== 'all';
+export const off = (s = state) => !app(s).on;
+/** It gets a setup of its own, that is the same as everywhere at first. Says what it is called from now on. */
+export function addApp(a: { id: string; name: string }): string {
+  const had = setsOf().profiles.find((p) => p.apps.some((x) => x.toLowerCase() === a.id.toLowerCase()));
+  if (had) return had.id;
+  const id = crypto.randomUUID().toUpperCase();
+  edit((c) => ({ ...c, profiles: [...c.profiles, { id, name: a.name, apps: [a.id], enabled: true, bindings: { buttons: {} } }] }));
+  return id;
 }
+const profile = (c: DeviceConfig, id: string, p: Partial<DeviceConfig['profiles'][number]>): DeviceConfig => ({ ...c, profiles: c.profiles.map((x) => (x.id === id ? { ...x, ...p } : x)) });
+export const turnApp = (id: string, on: boolean) => edit((c) => profile(c, id, { enabled: on }));
+export const removeApp = (id: string) => edit((c) => ({ ...c, profiles: c.profiles.filter((p) => p.id !== id) }), undefined, state.app === id ? { app: 'all' } : {});
 
 // What a button does -------------------------------------------------------------------------------------------------------------------
-/** In an app: there it does nothing of its own, though the app came with something. */
+/** In an app: there it does nothing of its own. */
 export const SAME = 'same';
-const brought = (s: State, k: string, way: Way) => app(s).binds[k]?.[way];
+const knob = (k: string, s: State): { all?: Knob; own?: Knob } => {
+  const is = setup(mouse(s), s.sets[s.mouse]);
+  return { all: is.all[k], own: alone(s) && !off(s) ? is.apps[s.app]?.[k] : undefined };
+};
 /** What something does, and whether that is only so in this app. */
 export function bound(k: string, way: Way, s = state): { id: string | undefined; own: boolean } {
-  const m = mouse(s);
-  const mine = s.binds[m.id];
-  if (alone(s) && !off(s)) {
-    const own = mine?.[s.app]?.[k]?.[way] ?? m.has?.apps?.[s.app]?.binds[k]?.[way] ?? brought(s, k, way);
-    if (own && own !== SAME) return { id: own, own: true };
-  }
-  return { id: mine?.all?.[k]?.[way] ?? m.binds[k]?.[way], own: false };
+  const { all, own } = knob(k, s);
+  const id = all?.binds[way] ?? mouse(s).came[k]?.[way];
+  const its = own?.binds[way];
+  return own && its !== id ? { id: its, own: true } : { id, own: false };
 }
 /** What it does everywhere. */
 export const common = (k: string, way: Way, s = state) => bound(k, way, { ...s, app: 'all' }).id;
-/** Where something is written down now, and with that this app has a setup of its own again. */
-const where = () => ({ m: state.mouse, a: alone(state) ? state.app : 'all', offs: off() ? state.offs.filter((x) => x !== state.app) : state.offs });
-/** What a button did before that was changed, and where that was seen. */
-interface Was { m: string; a: string; k: string; way: Doing; app: string; binds?: Partial<Record<Way, string>>; moves?: Partial<Move>; offs: string[] }
+/** What some buttons did before that was changed, and where that was seen. */
+interface Was { m: string; ks: string[]; way: Doing; app: string; page: Was_ }
 let undoes: Was[] = [];
 let redoes: Was[] = [];
-const holds = (m: string, a: string, k: string): Pick<Was, 'binds' | 'moves' | 'offs'> => ({ binds: state.binds[m]?.[a]?.[k], moves: state.moves[m]?.[a]?.[k], offs: state.offs });
-function keep(k: string, way: Doing) {
-  const { m, a } = where();
-  undoes = [...undoes.slice(-99), { m, a, k, way, app: state.app, ...holds(m, a, k) }];
+function keep(ks: string[], way: Doing) {
+  undoes = [...undoes.slice(-99), { m: state.mouse, ks, way, app: state.app, page: page(setsOf(), mouse(), ks) }];
   redoes = [];
 }
-const put = <T,>(all: Record<string, Record<string, Record<string, T>>>, m: string, a: string, k: string, p: T) => ({ ...all, [m]: { ...all[m], [a]: { ...all[m]?.[a], [k]: { ...all[m]?.[a]?.[k], ...p } } } });
+/** One button does something else now, in the app it is about. */
+const change = (k: string, o: Other) => edit((c, m) => turned(c, m, alone(state) ? state.app : null, k, o));
+const others = (ways: Partial<Record<Way, string>>) => Object.fromEntries(Object.entries(ways).map(([w, id]) => [w, id === SAME ? null : id])) as Other['binds'];
 export function bind(k: string, ways: Partial<Record<Way, string>>, say: Doing) {
-  keep(k, say);
-  const { m, a, offs } = where();
-  set({ binds: put(state.binds, m, a, k, ways), offs });
+  keep([k], say);
+  change(k, { binds: others(ways) });
+}
+/** Several buttons at once, as one thing that can be taken back. */
+export function bindAll(all: Record<string, Partial<Record<Way, string>>>) {
+  const ks = Object.keys(all);
+  keep(ks, 'press');
+  edit((c, m) => ks.reduce((n, k) => turned(n, m, alone(state) ? state.app : null, k, { binds: others(all[k]) }), c));
 }
 /** This button does in this app what it does everywhere. */
 export function same(k: string, ways: Way[], say: Doing) {
-  bind(k, Object.fromEntries(ways.map((w) => [w, SAME])), say);
-  if (say !== 'moves') return;
-  const { m, a } = where();
-  const { [k]: _, ...rest } = state.moves[m]?.[a] ?? {};
-  set({ moves: { ...state.moves, [m]: { ...state.moves[m], [a]: rest } } });
+  const all = ways.includes('roll') ? ([...ways, 'left', 'right'] as Way[]) : ways;
+  keep([k], say);
+  change(k, { binds: Object.fromEntries(all.map((w) => [w, null])), ...(say === 'moves' ? { move: null } : null), ...(ways.includes('roll') ? { speed: knob(k, state).all?.speed } : null) });
+}
+/** And so do all of them. */
+export function sameAll() {
+  const ks = mouse().controls.filter((k) => special(k)).map((k) => k.id);
+  keep(ks, 'press');
+  edit((c, m) => laid(c, m, ks, { ...page(c, m, ks), apps: { ...page(c, m, ks).apps, [state.app]: { enabled: true, bindings: { buttons: {} } } } }));
 }
 /** The last one of this mouse. Where nothing was different afterwards there is nothing to take back. */
 function last(all: Was[]): number {
   for (let i = all.length - 1; i >= 0; i--) {
-    const { m, a, k, binds, moves, offs } = all[i];
+    const { m, ks, page: was } = all[i];
     if (m !== state.mouse) continue;
-    if (JSON.stringify({ binds, moves, offs }) !== JSON.stringify(holds(m, a, k))) return i;
+    if (JSON.stringify(was) !== JSON.stringify(page(setsOf(), mouse(), ks))) return i;
     all.splice(i, 1);
   }
   return -1;
@@ -235,22 +264,14 @@ export function undo(again = false) {
   const i = last(here);
   if (i < 0) return null;
   const [u] = here.splice(i, 1);
-  there.push({ ...u, ...holds(u.m, u.a, u.k) });
-  const back = <T,>(all: Record<string, Record<string, Record<string, T>>>, is?: T) => {
-    const { [u.k]: _, ...rest } = all[u.m]?.[u.a] ?? {};
-    return { ...all, [u.m]: { ...all[u.m], [u.a]: is ? { ...rest, [u.k]: is } : rest } };
-  };
-  set({ app: u.app, offs: u.offs, binds: back(state.binds, u.binds), ...(u.way === 'moves' ? { moves: back(state.moves, u.moves) } : null) });
-  return u;
+  there.push({ ...u, page: page(setsOf(), mouse(), u.ks) });
+  edit((c, m) => laid(c, m, u.ks, u.page), undefined, { app: apps().some((a) => a.id === u.app) ? u.app : 'all' });
+  return { ...u, k: u.ks[0] };
 }
 export const canUndo = (again = false) => last(again ? redoes : undoes) >= 0;
 
-const CALM: Move = { mode: 'ways', speed: 1, drag: false, far: 7, late: false, tall: false, wide: false };
-export const moveOf = (k: string, s = state): Move => ({ ...CALM, ...mouse(s).has?.moves?.[k], ...s.moves[s.mouse]?.all?.[k], ...(alone(s) && !off(s) ? { ...mouse(s).has?.apps?.[s.app]?.moves?.[k], ...s.moves[s.mouse]?.[s.app]?.[k] } : null) });
-export function setMove(k: string, p: Partial<Move>) {
-  const { m, a, offs } = where();
-  set({ moves: put(state.moves, m, a, k, p), offs });
-}
+export const moveOf = (k: string, s = state): Move => { const { all, own } = knob(k, s); return own?.move ?? all?.move ?? CALM; };
+export const setMove = (k: string, move: Partial<Move>) => change(k, { move });
 /** Which of the sets that belong together it has, if it has one. */
 export function setOf(k: string, s = state): Set_ | null {
   const { mode } = moveOf(k, s);
@@ -258,62 +279,82 @@ export function setOf(k: string, s = state): Set_ | null {
 }
 /** All of it is taken at once. `null`: holding it and moving does nothing. */
 export function takeSet(k: string, x: Set_ | null) {
-  keep(k, 'moves');
-  const { m, a, offs } = where();
-  set({
-    offs,
-    binds: x?.mode === 'ways' || !x ? put(state.binds, m, a, k, Object.fromEntries(MOVES.map((w) => [w, x?.[w as 'up'] ?? 'nothing']))) : state.binds,
-    moves: put(state.moves, m, a, k, { mode: x?.mode ?? 'ways', tall: !!x?.tall, far: x?.far ?? CALM.far } as Partial<Move>),
-  });
+  keep([k], 'moves');
+  change(k, { ...(x?.mode === 'ways' || !x ? { binds: Object.fromEntries(MOVES.map((w) => [w, x?.[w as 'up'] ?? 'nothing'])) } : null), move: { mode: x?.mode ?? 'ways', tall: !!x?.tall, far: x?.far ?? CALM.far } });
 }
 const none = (id: string | undefined) => (id ?? 'nothing') === 'nothing';
 /** Does it do something while it is held and moved? */
 export const moving = (k: Control, s = state) => canMove(k) && (moveOf(k.id, s).mode !== 'ways' || MOVES.some((w) => !none(bound(k.id, w, s).id)));
+/** Is how it feels only so in this app? */
+export const feels = (k: string, s = state) => { const { all, own } = knob(k, s); return !!own && !!all && JSON.stringify(own.move) !== JSON.stringify(all.move); };
 /** Is anything about it only so in this app? */
-export const special = (k: Control, s = state) => alone(s) && !off(s) && (k.ways.some((w) => bound(k.id, w, s).own) || !!Object.keys(s.moves[s.mouse]?.[s.app]?.[k.id] ?? {}).length);
+export const special = (k: Control, s = state) => !!knob(k.id, s).own && (k.ways.some((w) => bound(k.id, w, s).own) || feels(k.id, s));
 /** How much is different in an app, on this mouse. */
-export const owns = (a: App, s = state): number => {
-  const at = { ...s, app: a.id };
-  return mouse(s).controls.filter((k) => special(k, at)).length;
-};
-const EVEN: Turn = { speed: 1, back: false };
-export const turnOf = (k: string, s = state): Turn => ({ ...EVEN, ...mouse(s).has?.turns?.[k], ...s.turns[s.mouse]?.all?.[k], ...(alone(s) && !off(s) ? s.turns[s.mouse]?.[s.app]?.[k] : null) });
-export function setTurn(k: string, p: Partial<Turn>) {
-  const { m, a, offs } = where();
-  set({ turns: put(state.turns, m, a, k, p), offs });
-}
+export const owns = (a: App, s = state): number => mouse(s).controls.filter((k) => special(k, { ...s, app: a.id })).length;
+/** How a wheel for the thumb turns. That it goes the other way round is so in every app. */
+export const turnOf = (k: string, s = state) => { const { all, own } = knob(k, s); return { speed: own?.speed ?? all?.speed ?? 1, back: !!setsOf(s).settings.thumbwheelInvert }; };
+export const setTurn = (k: string, p: { speed?: number; back?: boolean }) => (p.back === undefined ? change(k, { speed: p.speed }) : settings({ thumbwheelInvert: p.back }));
 
 // The rest ------------------------------------------------------------------------------------------------------------------------------
-export const wheelOf = (s = state): WheelSet => ({ smooth: true, way: 'natural', speed: 1, pull: 2, free: false, lets: true, soon: 0.3, force: 0.5, ...mouse(s).has?.wheel, ...s.wheel[s.mouse] });
-export const pointOf = (s = state): PointSet => ({ dpi: mouse(s).dpi.now, steps: mouse(s).dpi.step ? [800, 1600, 3200] : [], slow: 400, hz: 1000, here: true, ...mouse(s).has?.point, ...s.point[s.mouse] });
-export const setWheel = (p: Partial<WheelSet>) => set({ wheel: { ...state.wheel, [state.mouse]: { ...state.wheel[state.mouse], ...p } } });
-export const setPoint = (p: Partial<PointSet>) => set({ point: { ...state.point, [state.mouse]: { ...state.point[state.mouse], ...p } } });
+/** What the four steps between nothing and a lot stand for. */
+const PULLS = [0, 0.5, 1, 2];
+const FORCES = [20, 45, 60, 100];
+const nearest = (all: number[], v: number) => all.reduce((a, x, i) => (Math.abs(x - v) < Math.abs(all[a] - v) ? i : a), 0);
+export function wheelOf(s = state): WheelSet {
+  const { settings: c } = setsOf(s);
+  const n = nowOf(s);
+  const soon = c.smartShiftThreshold ?? n.smartShiftThreshold ?? 10;
+  return {
+    smooth: c.smoothScroll ?? n.smoothScrolling ?? true, way: c.scrollDirection ?? 'pad', flip: !!c.invertScroll, speed: c.scrollSpeed ?? 1, pull: nearest(PULLS, c.scrollAcceleration ?? 1),
+    free: (n.wheelMode ?? c.wheelMode) === 'free-spin', lets: c.smartShift ?? (soon > 0 && soon < 255), soon: Math.min(1, (soon > 50 ? 10 : soon) / 50), force: Math.min(1, (c.smartShiftTorque ?? n.smartShiftTorque ?? 50) / 100),
+  };
+}
+export function setWheel(p: Partial<WheelSet>) {
+  const c: DeviceConfig['settings'] = {};
+  const n: HardwareState = {};
+  if (p.smooth !== undefined) c.smoothScroll = n.smoothScrolling = p.smooth;
+  if (p.way) c.scrollDirection = p.way === 'pad' ? undefined : p.way;
+  if (p.flip !== undefined) c.invertScroll = p.flip;
+  if (p.speed !== undefined) c.scrollSpeed = p.speed;
+  if (p.pull !== undefined) c.scrollAcceleration = PULLS[p.pull];
+  if (p.free !== undefined) c.wheelMode = n.wheelMode = p.free ? 'free-spin' : 'ratchet';
+  if (p.lets !== undefined) c.smartShift = p.lets;
+  if (p.soon !== undefined) c.smartShiftThreshold = n.smartShiftThreshold = Math.max(1, Math.round(p.soon * 50));
+  if (p.force !== undefined) c.smartShiftTorque = n.smartShiftTorque = Math.max(1, Math.round(p.force * 100));
+  settings(c, n);
+}
+/** Where the mouse itself knows only one speed, 1000 stands for as much as it says. */
+export function pointOf(s = state): PointSet {
+  const m = mouse(s);
+  const { settings: c } = setsOf(s);
+  const n = nowOf(s);
+  return { dpi: m.dpi.step ? (n.dpi ?? c.dpi ?? m.dpi.now) : (c.pointerSpeed ?? 1) * 1000, steps: m.dpi.step ? (c.dpiPresets?.length ? c.dpiPresets : [800, 1600, 3200]) : [], slow: slowOf(setsOf(s)), hz: c.reportRate ?? n.reportRate ?? m.hz?.at(-1) ?? 1000, here: c.hostMode ?? true };
+}
+export function setPoint(p: Partial<PointSet>) {
+  if (p.slow !== undefined) return edit((c) => slower(c, p.slow!));
+  const step = !!mouse().dpi.step;
+  settings({ ...(p.dpi === undefined ? null : step ? { dpi: p.dpi } : { pointerSpeed: Math.round(p.dpi) / 1000 }), ...(p.steps && { dpiPresets: p.steps }), ...(p.hz && { reportRate: p.hz }), ...(p.here !== undefined && { hostMode: p.here }) }, p.dpi !== undefined && step ? { dpi: p.dpi } : p.hz ? { reportRate: p.hz } : undefined);
+}
 /** How fast the pointer is in the app it is about, and whether that is only so there. */
 export function speed(s = state): { dpi: number; own: boolean } {
-  const own = alone(s) && !off(s) ? (s.speeds[s.mouse]?.[s.app] ?? mouse(s).has?.apps?.[s.app]?.dpi ?? app(s).dpi) : 0;
+  const own = alone(s) && !off(s) ? setsOf(s).profiles.find((p) => p.id === s.app)?.dpi : 0;
   return own && mouse(s).dpi.step ? { dpi: own, own: true } : { dpi: pointOf(s).dpi, own: false };
 }
 /** `null`: as everywhere. */
-export const setSpeed = (dpi: number | null) => {
-  const { m, a, offs } = where();
-  set({ offs, speeds: { ...state.speeds, [m]: { ...state.speeds[m], [a]: dpi ?? 0 } } });
-};
-export const tapsOf = (s = state): Taps => ({ on: true, force: 2, ...mouse(s).has?.taps, ...s.taps[s.mouse] });
-export const setTaps = (p: Partial<Taps>) => set({ taps: { ...state.taps, [state.mouse]: { ...state.taps[state.mouse], ...p } } });
+export const setSpeed = (dpi: number | null) => edit((c) => profile(c, state.app, { dpi: dpi ?? undefined, enabled: true }));
+export const tapsOf = (s = state): Taps => ({ on: nowOf(s).haptics ?? setsOf(s).settings.haptics ?? true, force: nearest(FORCES, nowOf(s).hapticsLevel ?? setsOf(s).settings.hapticsLevel ?? 60) });
+export const setTaps = (p: Partial<Taps>) => settings({ ...(p.on === undefined ? null : { haptics: p.on }), ...(p.force === undefined ? null : { hapticsLevel: FORCES[p.force] }) }, { ...(p.on === undefined ? null : { haptics: p.on }), ...(p.force === undefined ? null : { hapticsLevel: FORCES[p.force] }) });
 /** The computers it knows, and the one it is with. */
-export const hostsOf = (s = state): Hosts => ({ ...(mouse(s).has?.hosts ?? { names: [s.os === 'mac' ? 'This Mac' : 'This computer', 'Studio', ''], at: 0, here: 0 }), ...s.hosts[s.mouse] });
-export const setHosts = (p: Partial<Hosts>) => set({ hosts: { ...state.hosts, [state.mouse]: { ...state.hosts[state.mouse], ...p } } });
+export function hostsOf(s = state): Hosts {
+  const { hosts = [], currentHost } = nowOf(s);
+  const here = currentHost ?? 0;
+  const names = Array.from({ length: mouse(s).can.hosts ?? 0 }, (_, i) => { const x = hosts.find((h) => h.index === i); return x?.paired || i === here ? x?.name || (i === here ? (s.os === 'mac' ? 'This Mac' : 'This computer') : `Computer ${i + 1}`) : ''; });
+  return { names, here, at: s.went[s.mouse] ?? here };
+}
 /** It is with another computer now. */
 export const away = (s = state) => !!mouse(s).can.hosts && hostsOf(s).at !== hostsOf(s).here;
 called.computer = (n) => hostsOf().names[n - 1] || `computer ${n}`;
 export const known = (id: string | undefined) => (id ? ACT.get(id.split('|')[0]) : undefined);
-/** Everything about this mouse is as it was at the beginning. */
-export function renew() {
-  const { mouse: m, looks } = state;
-  const it = mouse();
-  if (looks[m]) Object.assign(it, resembles(it.controls.map((k) => k.id)));
-  const less = <T,>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== m));
-  (undoes = undoes.filter((u) => u.m !== m)), (redoes = redoes.filter((u) => u.m !== m));
-  set({ binds: less(state.binds), moves: less(state.moves), turns: less(state.turns), speeds: less(state.speeds), wheel: less(state.wheel), point: less(state.point), taps: less(state.taps), hosts: less(state.hosts), names: less(state.names), looks: looks[m] ? less(looks) : looks, app: 'all' });
-}
+/** Nothing of what was done to this mouse can be taken back any more: it is as it was at the beginning. */
+export const fresh = (m = state.mouse) => ((undoes = undoes.filter((u) => u.m !== m)), (redoes = redoes.filter((u) => u.m !== m)));
 export { mainWay };

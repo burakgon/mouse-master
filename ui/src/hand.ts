@@ -1,6 +1,7 @@
 // The hand on the real mouse. It says what is done with it in the only words this app has: pressed, held, pushed, rolled.
 import type { Way } from './data/mice';
-import { guest, view } from './kit/dom';
+import { after, time } from './kit/clock';
+import { view } from './kit/dom';
 
 /** What a hand does with it: it presses, holds it down, holds and pushes, or holds and rolls. */
 export type Did = Way | 'hold';
@@ -77,34 +78,33 @@ export class Hand {
     });
     for (const k of ['contextmenu', 'auxclick'] as const) on(k, (e) => e.preventDefault());
     on('dragstart', (e) => e.preventDefault());
-    on('wheel', (e) => this.wheel(e), { passive: guest });
+    on('wheel', (e) => this.wheel(e), { passive: false });
     on('blur', () => this.release(true));
     // A mouse that sends “back” must not take the window away with it.
-    if (guest) return;
     history.pushState({ here: 1 }, '');
     on('popstate', () => {
       history.pushState({ here: 1 }, '');
       const c = ears.which(3);
       if (c && !this.held) {
         this.press(c, 'hand');
-        setTimeout(() => this.release(), 90);
+        after(90, () => this.release());
       }
     });
   }
   press(control: string, by: Held['by']) {
     if (this.held) return;
-    const h: Held = (this.held = { control, since: performance.now(), x: 0, y: 0, did: null, by });
+    const h: Held = (this.held = { control, since: time(), x: 0, y: 0, did: null, by });
     this.ears.down(h);
-    setTimeout(() => {
+    after(HOLD, () => {
       if (this.held === h && !h.did && Math.hypot(h.x, h.y) < 12) this.is('hold');
-    }, HOLD);
+    });
   }
   release(lost = false) {
     const h = this.held;
     if (!h) return;
     if (!h.did && !lost) this.is('press');
     this.held = null;
-    this.last = [h.control, performance.now()];
+    this.last = [h.control, time()];
     this.ears.up(h);
   }
   private last: [string, number] = ['', 0];
@@ -112,7 +112,7 @@ export class Hand {
   told(control: string, on: boolean) {
     if (!on) return void (this.held?.told && this.held.control === control && this.release());
     // The browser may have said the same a moment ago.
-    if (this.held || (this.last[0] === control && performance.now() - this.last[1] < 160)) return;
+    if (this.held || (this.last[0] === control && time() - this.last[1] < 160)) return;
     this.press(control, 'hand');
     this.held!.told = true;
   }
@@ -137,7 +137,7 @@ export class Hand {
     this.ears.moved(dx, dy, x, y);
   }
   private wheel(e: WheelEvent) {
-    if (e.ctrlKey) return guest ? undefined : e.preventDefault();
+    if (e.ctrlKey) return e.preventDefault();
     const side = Math.abs(e.deltaX) > Math.abs(e.deltaY);
     const d = side ? e.deltaX : e.deltaY;
     if (!d) return;
@@ -157,6 +157,6 @@ export class Hand {
     if (whole) n = Math.sign(n) * Math.max(1, Math.round(Math.abs(n)));
     const h = this.held && this.held.control !== 'left' ? this.held : null;
     if (h && !h.told && !side && h.did !== 'roll') this.is('roll');
-    if (this.ears.roll(n, side, h, whole, e.target instanceof Element ? e.target : null) && !guest) e.preventDefault();
+    if (this.ears.roll(n, side, h, whole, e.target instanceof Element ? e.target : null)) e.preventDefault();
   }
 }
