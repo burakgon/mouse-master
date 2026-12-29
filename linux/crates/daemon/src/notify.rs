@@ -8,6 +8,8 @@ use tokio::sync::watch;
 use tracing::debug;
 use zbus::zvariant::Value;
 
+use crate::devices::Shared;
+use crate::devices::snapshot::DeviceSnapshot;
 use crate::env::Desktop;
 
 #[derive(Clone)]
@@ -72,5 +74,48 @@ impl Notifier {
             }
         }
         self.notify("osd", text, "", icon, 1500, false).await;
+    }
+}
+
+impl Shared {
+    /// Shows for a moment what has changed.
+    pub fn osd(&self, text: impl Into<String>) {
+        if self.config.general().osd {
+            let (notifier, text) = (self.notifier.clone(), text.into());
+            tokio::spawn(async move { notifier.osd("input-mouse", &text).await });
+        }
+    }
+
+    pub fn show_battery(&self, mouse: &DeviceSnapshot) {
+        let text = match mouse.battery.map(|b| (b.percent, b.charging)) {
+            Some((Some(p), true)) => format!("{p}%, charging"),
+            Some((Some(p), false)) => format!("{p}%"),
+            _ => "It doesn’t say how full its battery is.".into(),
+        };
+        let (notifier, summary) = (self.notifier.clone(), self.called(mouse));
+        tokio::spawn(async move { notifier.notify("battery-info", &summary, &text, "battery", 4000, false).await });
+    }
+
+    /// Says once that a battery is low, and again only after it was charged.
+    pub fn watch_battery(&self, mouse: Option<&DeviceSnapshot>, warned: &mut bool) {
+        let general = self.config.general();
+        let Some((mouse, battery)) = mouse.and_then(|m| Some((m, m.battery?))) else { return };
+        let Some(percent) = battery.percent else { return };
+        if battery.charging || percent > general.low_battery_percent.saturating_add(5) {
+            *warned = false;
+        } else if percent <= general.low_battery_percent && general.notifications && !*warned {
+            *warned = true;
+            let (notifier, summary) = (self.notifier.clone(), format!("The battery of {} is low", self.called(mouse)));
+            let body = format!("{percent}% left. Charge it soon to keep it going.");
+            tokio::spawn(
+                async move { notifier.notify("battery-low", &summary, &body, "battery-caution", 0, true).await },
+            );
+        }
+    }
+
+    /// What a mouse is called wherever it is named: by its owner, if they gave it a name.
+    pub fn called(&self, mouse: &DeviceSnapshot) -> String {
+        let title = self.config.device(&mouse.id).title.filter(|t| !t.trim().is_empty());
+        title.unwrap_or_else(|| mouse.name.clone())
     }
 }

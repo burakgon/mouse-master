@@ -1,66 +1,18 @@
-//! Built-in actions. Each has a stable id used in configuration files, a label
-//! and icon for the app, and an implementation that may depend on the desktop.
+//! Built-in actions: what each id of `contract/actions.json` does here. Their names and pictures
+//! belong to the window.
 
 use evdev::KeyCode as K;
-use serde::Serialize;
 
 use super::MouseButton;
 use crate::env::Desktop;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Category {
-    Mouse,
-    Navigation,
-    Editing,
-    Browser,
-    Zoom,
-    Media,
-    System,
-    Desktop,
-    Window,
-    Apps,
-    Device,
-}
-
-impl Category {
-    pub fn label(self) -> &'static str {
-        match self {
-            Category::Mouse => "Mouse",
-            Category::Navigation => "Navigation",
-            Category::Editing => "Editing",
-            Category::Browser => "Browser & tabs",
-            Category::Zoom => "Zoom",
-            Category::Media => "Media",
-            Category::System => "System",
-            Category::Desktop => "Desktop",
-            Category::Window => "Windows",
-            Category::Apps => "Apps",
-            Category::Device => "Device",
-        }
-    }
-
-    pub const ALL: [Category; 11] = [
-        Category::Mouse,
-        Category::Navigation,
-        Category::Editing,
-        Category::Browser,
-        Category::Zoom,
-        Category::Media,
-        Category::Desktop,
-        Category::Window,
-        Category::System,
-        Category::Apps,
-        Category::Device,
-    ];
-}
 
 /// Desktop specific operations, resolved at run time for the current desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopOp {
     Overview,
     ShowDesktop,
-    PresentWindows,
+    /// The windows of the app in front.
+    PresentApp,
     PresentAllWindows,
     DesktopGrid,
     WorkspaceLeft,
@@ -96,6 +48,7 @@ pub enum DeviceOp {
     DpiDown,
     WheelModeToggle,
     SmartShiftToggle,
+    SmoothScrollToggle,
     InvertScrollToggle,
     ShowBattery,
     NextHost,
@@ -123,154 +76,133 @@ pub enum Impl {
     Command(&'static str),
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct Builtin {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub category: Category,
-    pub icon: &'static str,
-    pub imp: Impl,
-}
-
-macro_rules! b {
-    ($id:literal, $label:literal, $cat:ident, $icon:literal, $imp:expr) => {
-        Builtin { id: $id, label: $label, category: Category::$cat, icon: $icon, imp: $imp }
-    };
-}
-
 use Impl::*;
 
-pub static BUILTINS: &[Builtin] = &[
-    // Mouse
-    b!("left-click", "Left click", Mouse, "mouse-pointer-click", Click(MouseButton::Left)),
-    b!("right-click", "Right click", Mouse, "mouse-pointer-2", Click(MouseButton::Right)),
-    b!("middle-click", "Middle click", Mouse, "mouse", Click(MouseButton::Middle)),
-    b!("double-click", "Double click", Mouse, "mouse-pointer-click", DoubleClick),
-    b!("back", "Back", Navigation, "arrow-left", Click(MouseButton::Back)),
-    b!("forward", "Forward", Navigation, "arrow-right", Click(MouseButton::Forward)),
-    b!("scroll-up", "Scroll up", Mouse, "chevron-up", Scroll { vertical: 120, horizontal: 0 }),
-    b!("scroll-down", "Scroll down", Mouse, "chevron-down", Scroll { vertical: -120, horizontal: 0 }),
-    b!("scroll-left", "Scroll left", Mouse, "chevron-left", Scroll { vertical: 0, horizontal: -120 }),
-    b!("scroll-right", "Scroll right", Mouse, "chevron-right", Scroll { vertical: 0, horizontal: 120 }),
-    // Navigation
-    b!("page-up", "Page up", Navigation, "chevrons-up", Keys(&[K::KEY_PAGEUP])),
-    b!("page-down", "Page down", Navigation, "chevrons-down", Keys(&[K::KEY_PAGEDOWN])),
-    b!("home", "Home", Navigation, "arrow-up-to-line", Keys(&[K::KEY_HOME])),
-    b!("end", "End", Navigation, "arrow-down-to-line", Keys(&[K::KEY_END])),
-    b!("enter", "Enter", Navigation, "corner-down-left", Keys(&[K::KEY_ENTER])),
-    b!("escape", "Escape", Navigation, "x", Keys(&[K::KEY_ESC])),
-    b!("app-switcher", "Switch applications", Navigation, "app-window", Keys(&[K::KEY_LEFTALT, K::KEY_TAB])),
-    // Editing
-    b!("copy", "Copy", Editing, "copy", Keys(&[K::KEY_LEFTCTRL, K::KEY_C])),
-    b!("cut", "Cut", Editing, "scissors", Keys(&[K::KEY_LEFTCTRL, K::KEY_X])),
-    b!("paste", "Paste", Editing, "clipboard-paste", Keys(&[K::KEY_LEFTCTRL, K::KEY_V])),
-    b!("undo", "Undo", Editing, "undo-2", Keys(&[K::KEY_LEFTCTRL, K::KEY_Z])),
-    b!("redo", "Redo", Editing, "redo-2", Keys(&[K::KEY_LEFTCTRL, K::KEY_LEFTSHIFT, K::KEY_Z])),
-    b!("select-all", "Select all", Editing, "text-cursor-input", Keys(&[K::KEY_LEFTCTRL, K::KEY_A])),
-    b!("find", "Find", Editing, "search", Keys(&[K::KEY_LEFTCTRL, K::KEY_F])),
-    b!("save", "Save", Editing, "save", Keys(&[K::KEY_LEFTCTRL, K::KEY_S])),
-    b!("delete", "Delete", Editing, "delete", Keys(&[K::KEY_DELETE])),
-    // Browser & tabs
-    b!("new-tab", "New tab", Browser, "square-plus", Keys(&[K::KEY_LEFTCTRL, K::KEY_T])),
-    b!("close-tab", "Close tab", Browser, "square-x", Keys(&[K::KEY_LEFTCTRL, K::KEY_W])),
-    b!("reopen-tab", "Reopen closed tab", Browser, "rotate-ccw", Keys(&[K::KEY_LEFTCTRL, K::KEY_LEFTSHIFT, K::KEY_T])),
-    b!("next-tab", "Next tab", Browser, "arrow-right-to-line", Keys(&[K::KEY_LEFTCTRL, K::KEY_TAB])),
-    b!(
-        "previous-tab",
-        "Previous tab",
-        Browser,
-        "arrow-left-to-line",
-        Keys(&[K::KEY_LEFTCTRL, K::KEY_LEFTSHIFT, K::KEY_TAB])
-    ),
-    b!("refresh", "Refresh", Browser, "refresh-cw", Keys(&[K::KEY_F5])),
-    b!("fullscreen", "Full screen", Browser, "maximize", Keys(&[K::KEY_F11])),
-    // Zoom
-    b!("zoom-in", "Zoom in", Zoom, "zoom-in", ZoomWheel(120)),
-    b!("zoom-out", "Zoom out", Zoom, "zoom-out", ZoomWheel(-120)),
-    b!("zoom-reset", "Reset zoom", Zoom, "search", Keys(&[K::KEY_LEFTCTRL, K::KEY_0])),
-    // Media
-    b!("play-pause", "Play / pause", Media, "play", Keys(&[K::KEY_PLAYPAUSE])),
-    b!("next-track", "Next track", Media, "skip-forward", Keys(&[K::KEY_NEXTSONG])),
-    b!("previous-track", "Previous track", Media, "skip-back", Keys(&[K::KEY_PREVIOUSSONG])),
-    b!("stop-media", "Stop", Media, "square", Keys(&[K::KEY_STOPCD])),
-    b!("volume-up", "Volume up", Media, "volume-2", Keys(&[K::KEY_VOLUMEUP])),
-    b!("volume-down", "Volume down", Media, "volume-1", Keys(&[K::KEY_VOLUMEDOWN])),
-    b!("mute", "Mute", Media, "volume-x", Keys(&[K::KEY_MUTE])),
-    b!("mic-mute", "Mute microphone", Media, "mic-off", Keys(&[K::KEY_MICMUTE])),
-    // Desktop
-    b!("overview", "Overview", Desktop, "layout-grid", Desktop(DesktopOp::Overview)),
-    b!("show-desktop", "Show desktop", Desktop, "monitor", Desktop(DesktopOp::ShowDesktop)),
-    b!("present-windows", "Present windows", Desktop, "layout-dashboard", Desktop(DesktopOp::PresentWindows)),
-    b!(
-        "present-all-windows",
-        "Present all windows",
-        Desktop,
-        "layout-dashboard",
-        Desktop(DesktopOp::PresentAllWindows)
-    ),
-    b!("desktop-grid", "Desktop grid", Desktop, "grid-2x2", Desktop(DesktopOp::DesktopGrid)),
-    b!("workspace-left", "Previous desktop", Desktop, "arrow-big-left", Desktop(DesktopOp::WorkspaceLeft)),
-    b!("workspace-right", "Next desktop", Desktop, "arrow-big-right", Desktop(DesktopOp::WorkspaceRight)),
-    b!("workspace-up", "Desktop above", Desktop, "arrow-big-up", Desktop(DesktopOp::WorkspaceUp)),
-    b!("workspace-down", "Desktop below", Desktop, "arrow-big-down", Desktop(DesktopOp::WorkspaceDown)),
-    b!("app-launcher", "Application launcher", Desktop, "layout-grid", Desktop(DesktopOp::AppLauncher)),
-    b!("search", "Search", Desktop, "search", Desktop(DesktopOp::Search)),
-    b!("emoji-picker", "Emoji picker", Desktop, "sticker", Desktop(DesktopOp::EmojiPicker)),
-    b!("clipboard-history", "Clipboard history", Desktop, "clipboard-list", Desktop(DesktopOp::ClipboardHistory)),
-    b!("screenshot", "Screenshot", Desktop, "camera", Desktop(DesktopOp::Screenshot)),
-    b!("screenshot-region", "Screenshot of a region", Desktop, "scan", Desktop(DesktopOp::ScreenshotRegion)),
-    // Windows
-    b!("close-window", "Close window", Window, "x", Desktop(DesktopOp::CloseWindow)),
-    b!("maximize-window", "Maximize window", Window, "maximize-2", Desktop(DesktopOp::MaximizeWindow)),
-    b!("minimize-window", "Minimize window", Window, "minimize-2", Desktop(DesktopOp::MinimizeWindow)),
-    b!("fullscreen-window", "Full screen window", Window, "expand", Desktop(DesktopOp::FullscreenWindow)),
-    b!("tile-left", "Tile window left", Window, "panel-left", Desktop(DesktopOp::TileLeft)),
-    b!("tile-right", "Tile window right", Window, "panel-right", Desktop(DesktopOp::TileRight)),
-    b!("toggle-floating", "Toggle floating", Window, "picture-in-picture-2", Desktop(DesktopOp::ToggleFloating)),
-    b!(
-        "window-next-desktop",
-        "Move window to next desktop",
-        Window,
-        "arrow-right-from-line",
-        Desktop(DesktopOp::WindowToNextWorkspace)
-    ),
-    b!(
-        "window-previous-desktop",
-        "Move window to previous desktop",
-        Window,
-        "arrow-left-from-line",
-        Desktop(DesktopOp::WindowToPreviousWorkspace)
-    ),
-    // System
-    b!("brightness-up", "Brightness up", System, "sun", Keys(&[K::KEY_BRIGHTNESSUP])),
-    b!("brightness-down", "Brightness down", System, "sun-dim", Keys(&[K::KEY_BRIGHTNESSDOWN])),
-    b!("lock-screen", "Lock screen", System, "lock", Desktop(DesktopOp::LockScreen)),
-    b!("screen-off", "Turn off screen", System, "monitor-off", Desktop(DesktopOp::ScreenOff)),
-    b!("night-light", "Toggle night light", System, "moon", Desktop(DesktopOp::NightLight)),
-    b!("do-not-disturb", "Toggle do not disturb", System, "bell-off", Desktop(DesktopOp::DoNotDisturb)),
-    // Apps
-    b!("calculator", "Calculator", Apps, "calculator", Keys(&[K::KEY_CALC])),
-    b!("file-manager", "File manager", Apps, "folder", Command("xdg-open \"$HOME\"")),
-    b!("mouse-master", "Mouse Master", Apps, "mouse", OpenApp),
-    // Device
-    b!("dpi-cycle", "Cycle pointer speed", Device, "gauge", Device(DeviceOp::DpiCycle)),
-    b!("dpi-up", "Pointer speed up", Device, "gauge", Device(DeviceOp::DpiUp)),
-    b!("dpi-down", "Pointer speed down", Device, "gauge", Device(DeviceOp::DpiDown)),
-    b!("wheel-mode-toggle", "Toggle ratchet / free spin", Device, "disc-3", Device(DeviceOp::WheelModeToggle)),
-    b!("smartshift-toggle", "Toggle SmartShift", Device, "disc-3", Device(DeviceOp::SmartShiftToggle)),
-    b!(
-        "invert-scroll-toggle",
-        "Toggle scroll direction",
-        Device,
-        "arrow-down-up",
-        Device(DeviceOp::InvertScrollToggle)
-    ),
-    b!("show-battery", "Show battery level", Device, "battery-medium", Device(DeviceOp::ShowBattery)),
-    b!("next-host", "Switch to next computer", Device, "monitor-smartphone", Device(DeviceOp::NextHost)),
+const CTRL: K = K::KEY_LEFTCTRL;
+const SHIFT: K = K::KEY_LEFTSHIFT;
+
+pub static BUILTINS: &[(&str, Impl)] = &[
+    ("left-click", Click(MouseButton::Left)),
+    ("right-click", Click(MouseButton::Right)),
+    ("middle-click", Click(MouseButton::Middle)),
+    ("double-click", DoubleClick),
+    ("back", Click(MouseButton::Back)),
+    ("forward", Click(MouseButton::Forward)),
+    ("scroll-up", Scroll { vertical: 120, horizontal: 0 }),
+    ("scroll-down", Scroll { vertical: -120, horizontal: 0 }),
+    ("scroll-left", Scroll { vertical: 0, horizontal: -120 }),
+    ("scroll-right", Scroll { vertical: 0, horizontal: 120 }),
+    ("page-up", Keys(&[K::KEY_PAGEUP])),
+    ("page-down", Keys(&[K::KEY_PAGEDOWN])),
+    ("home", Keys(&[K::KEY_HOME])),
+    ("end", Keys(&[K::KEY_END])),
+    ("return", Keys(&[K::KEY_ENTER])),
+    ("escape", Keys(&[K::KEY_ESC])),
+    ("app-switcher", Keys(&[K::KEY_LEFTALT, K::KEY_TAB])),
+    ("copy", Keys(&[CTRL, K::KEY_C])),
+    ("cut", Keys(&[CTRL, K::KEY_X])),
+    ("paste", Keys(&[CTRL, K::KEY_V])),
+    ("paste-plain", Keys(&[CTRL, SHIFT, K::KEY_V])),
+    ("undo", Keys(&[CTRL, K::KEY_Z])),
+    ("redo", Keys(&[CTRL, SHIFT, K::KEY_Z])),
+    ("select-all", Keys(&[CTRL, K::KEY_A])),
+    ("find", Keys(&[CTRL, K::KEY_F])),
+    ("save", Keys(&[CTRL, K::KEY_S])),
+    ("new", Keys(&[CTRL, K::KEY_N])),
+    ("print", Keys(&[CTRL, K::KEY_P])),
+    ("delete", Keys(&[K::KEY_DELETE])),
+    ("new-tab", Keys(&[CTRL, K::KEY_T])),
+    ("close-tab", Keys(&[CTRL, K::KEY_W])),
+    ("reopen-tab", Keys(&[CTRL, SHIFT, K::KEY_T])),
+    ("next-tab", Keys(&[CTRL, K::KEY_TAB])),
+    ("previous-tab", Keys(&[CTRL, SHIFT, K::KEY_TAB])),
+    ("refresh", Keys(&[K::KEY_F5])),
+    ("zoom-in", ZoomWheel(120)),
+    ("zoom-out", ZoomWheel(-120)),
+    ("zoom-reset", Keys(&[CTRL, K::KEY_0])),
+    ("play-pause", Keys(&[K::KEY_PLAYPAUSE])),
+    ("next-track", Keys(&[K::KEY_NEXTSONG])),
+    ("previous-track", Keys(&[K::KEY_PREVIOUSSONG])),
+    ("stop-media", Keys(&[K::KEY_STOPCD])),
+    ("volume-up", Keys(&[K::KEY_VOLUMEUP])),
+    ("volume-down", Keys(&[K::KEY_VOLUMEDOWN])),
+    ("mute", Keys(&[K::KEY_MUTE])),
+    ("mic-mute", Keys(&[K::KEY_MICMUTE])),
+    ("brightness-up", Keys(&[K::KEY_BRIGHTNESSUP])),
+    ("brightness-down", Keys(&[K::KEY_BRIGHTNESSDOWN])),
+    ("mission-control", Desktop(DesktopOp::Overview)),
+    ("app-expose", Desktop(DesktopOp::PresentApp)),
+    ("present-all-windows", Desktop(DesktopOp::PresentAllWindows)),
+    ("show-desktop", Desktop(DesktopOp::ShowDesktop)),
+    ("desktop-grid", Desktop(DesktopOp::DesktopGrid)),
+    ("space-left", Desktop(DesktopOp::WorkspaceLeft)),
+    ("space-right", Desktop(DesktopOp::WorkspaceRight)),
+    ("workspace-up", Desktop(DesktopOp::WorkspaceUp)),
+    ("workspace-down", Desktop(DesktopOp::WorkspaceDown)),
+    ("apps", Desktop(DesktopOp::AppLauncher)),
+    ("spotlight", Desktop(DesktopOp::Search)),
+    ("emoji", Desktop(DesktopOp::EmojiPicker)),
+    ("clipboard-history", Desktop(DesktopOp::ClipboardHistory)),
+    ("screenshot", Desktop(DesktopOp::Screenshot)),
+    ("screenshot-region", Desktop(DesktopOp::ScreenshotRegion)),
+    ("close-window", Desktop(DesktopOp::CloseWindow)),
+    ("tile-fill", Desktop(DesktopOp::MaximizeWindow)),
+    ("minimize", Desktop(DesktopOp::MinimizeWindow)),
+    ("fullscreen", Desktop(DesktopOp::FullscreenWindow)),
+    ("tile-left", Desktop(DesktopOp::TileLeft)),
+    ("tile-right", Desktop(DesktopOp::TileRight)),
+    ("toggle-floating", Desktop(DesktopOp::ToggleFloating)),
+    ("window-next-desktop", Desktop(DesktopOp::WindowToNextWorkspace)),
+    ("window-previous-desktop", Desktop(DesktopOp::WindowToPreviousWorkspace)),
+    ("lock-screen", Desktop(DesktopOp::LockScreen)),
+    ("display-sleep", Desktop(DesktopOp::ScreenOff)),
+    ("night-light", Desktop(DesktopOp::NightLight)),
+    ("do-not-disturb", Desktop(DesktopOp::DoNotDisturb)),
+    ("calculator", Keys(&[K::KEY_CALC])),
+    ("finder", Command("xdg-open \"$HOME\"")),
+    ("mouse-master", OpenApp),
+    ("dpi-cycle", Device(DeviceOp::DpiCycle)),
+    ("dpi-up", Device(DeviceOp::DpiUp)),
+    ("dpi-down", Device(DeviceOp::DpiDown)),
+    ("wheel-mode-toggle", Device(DeviceOp::WheelModeToggle)),
+    ("smartshift-toggle", Device(DeviceOp::SmartShiftToggle)),
+    ("smooth-scroll-toggle", Device(DeviceOp::SmoothScrollToggle)),
+    ("scroll-direction-toggle", Device(DeviceOp::InvertScrollToggle)),
+    ("show-battery", Device(DeviceOp::ShowBattery)),
+    ("next-host", Device(DeviceOp::NextHost)),
 ];
 
-pub fn find(id: &str) -> Option<&'static Builtin> {
-    BUILTINS.iter().find(|b| b.id == id)
+pub fn find(id: &str) -> Option<Impl> {
+    BUILTINS.iter().find(|b| b.0 == id).map(|b| b.1)
+}
+
+/// The mouse button that an id stands for: it means the same as `{ type = "mouse" }`.
+pub fn button(id: &str) -> Option<MouseButton> {
+    match find(id) {
+        Some(Click(button)) => Some(button),
+        _ => None,
+    }
+}
+
+/// What an id of 0.1.0 is called now. `present-windows` showed the windows of every app.
+pub fn now_called(id: &str) -> &str {
+    match id {
+        "overview" => "mission-control",
+        "present-windows" => "present-all-windows",
+        "workspace-left" => "space-left",
+        "workspace-right" => "space-right",
+        "app-launcher" => "apps",
+        "search" => "spotlight",
+        "enter" => "return",
+        "maximize-window" => "tile-fill",
+        "minimize-window" => "minimize",
+        "fullscreen-window" => "fullscreen",
+        "emoji-picker" => "emoji",
+        "screen-off" => "display-sleep",
+        "file-manager" => "finder",
+        "invert-scroll-toggle" => "scroll-direction-toggle",
+        same => same,
+    }
 }
 
 /// Whether a desktop operation can be performed on the given desktop.
@@ -283,7 +215,7 @@ pub fn desktop_op_available(op: DesktopOp, desktop: Desktop) -> bool {
             op,
             ScreenOff
                 | ShowDesktop
-                | PresentWindows
+                | PresentApp
                 | PresentAllWindows
                 | DesktopGrid
                 | WorkspaceUp
@@ -296,7 +228,7 @@ pub fn desktop_op_available(op: DesktopOp, desktop: Desktop) -> bool {
         ),
         Desktop::Gnome => !matches!(
             op,
-            PresentWindows
+            PresentApp
                 | DesktopGrid
                 | TileLeft
                 | TileRight
@@ -319,73 +251,65 @@ pub fn desktop_op_available(op: DesktopOp, desktop: Desktop) -> bool {
                 | LockScreen
                 | AppLauncher
         ),
-        Desktop::Other => matches!(op, LockScreen | CloseWindow),
+        Desktop::Other => matches!(op, LockScreen | CloseWindow | FullscreenWindow),
     }
 }
 
-pub fn available(b: &Builtin, desktop: Desktop) -> bool {
-    match b.imp {
+/// The ids that do something on this desktop.
+pub fn available(desktop: Desktop) -> Vec<&'static str> {
+    let works = |imp: Impl| match imp {
         Impl::Desktop(op) => desktop_op_available(op, desktop),
         _ => true,
-    }
-}
-
-#[derive(Serialize)]
-pub struct CatalogEntry {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub category: Category,
-    pub icon: &'static str,
-    pub available: bool,
-}
-
-#[derive(Serialize)]
-pub struct CatalogCategory {
-    pub id: Category,
-    pub label: &'static str,
-}
-
-#[derive(Serialize)]
-pub struct Catalog {
-    pub desktop: Desktop,
-    pub categories: Vec<CatalogCategory>,
-    pub actions: Vec<CatalogEntry>,
-}
-
-pub fn catalog(desktop: Desktop) -> Catalog {
-    Catalog {
-        desktop,
-        categories: Category::ALL.iter().map(|c| CatalogCategory { id: *c, label: c.label() }).collect(),
-        actions: BUILTINS
-            .iter()
-            .map(|b| CatalogEntry {
-                id: b.id,
-                label: b.label,
-                category: b.category,
-                icon: b.icon,
-                available: available(b, desktop),
-            })
-            .collect(),
-    }
+    };
+    BUILTINS.iter().filter(|b| works(b.1)).map(|b| b.0).collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
-    #[test]
-    fn ids_are_unique() {
-        let mut ids: Vec<_> = BUILTINS.iter().map(|b| b.id).collect();
-        ids.sort();
-        let n = ids.len();
-        ids.dedup();
-        assert_eq!(n, ids.len());
+    /// The ids of the contract that are there on Linux, and all others of it.
+    fn contract() -> (BTreeSet<String>, BTreeSet<String>) {
+        let text = include_str!("../../../../../contract/actions.json");
+        let all: Vec<serde_json::Value> = serde_json::from_str(text).unwrap();
+        let here = |a: &serde_json::Value| a["on"].as_array().unwrap().iter().any(|on| on == "linux");
+        let id = |a: &serde_json::Value| a["id"].as_str().unwrap().to_string();
+        (all.iter().filter(|a| here(a)).map(id).collect(), all.iter().filter(|a| !here(a)).map(id).collect())
     }
 
     #[test]
-    fn defaults_exist() {
-        for id in ["overview", "show-desktop", "workspace-left", "workspace-right", "copy", "dpi-cycle"] {
-            assert!(find(id).is_some(), "{id}");
+    fn ids_are_those_of_the_contract() {
+        let mine: BTreeSet<String> = BUILTINS.iter().map(|b| b.0.to_string()).collect();
+        assert_eq!(mine.len(), BUILTINS.len(), "every id once");
+        assert_eq!(mine, contract().0);
+    }
+
+    #[test]
+    fn every_id_works_somewhere() {
+        use Desktop::*;
+        let somewhere: BTreeSet<&str> = [Kde, Hyprland, Gnome, Sway, Other].into_iter().flat_map(available).collect();
+        assert_eq!(somewhere.len(), BUILTINS.len());
+    }
+
+    #[test]
+    fn ids_of_0_1_0_still_do_something() {
+        const THEN: &str = "left-click right-click middle-click double-click scroll-up scroll-down scroll-left \
+            scroll-right back forward page-up page-down home end enter escape app-switcher copy cut paste undo redo \
+            select-all find save delete new-tab close-tab reopen-tab next-tab previous-tab refresh fullscreen zoom-in \
+            zoom-out zoom-reset play-pause next-track previous-track stop-media volume-up volume-down mute mic-mute \
+            overview show-desktop present-windows present-all-windows desktop-grid workspace-left workspace-right \
+            workspace-up workspace-down app-launcher search emoji-picker clipboard-history screenshot \
+            screenshot-region close-window maximize-window minimize-window fullscreen-window tile-left tile-right \
+            toggle-floating window-next-desktop window-previous-desktop brightness-up brightness-down lock-screen \
+            screen-off night-light do-not-disturb calculator file-manager mouse-master dpi-cycle dpi-up dpi-down \
+            wheel-mode-toggle smartshift-toggle invert-scroll-toggle show-battery next-host";
+        let only_mac = contract().1;
+        for id in THEN.split_whitespace() {
+            let now = now_called(id);
+            assert!(find(now).is_some(), "{id}");
+            assert!(!only_mac.contains(now), "{id}");
         }
     }
 }

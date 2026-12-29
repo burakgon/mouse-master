@@ -1,0 +1,168 @@
+# Mouse Master configuration. Edit with the app, or by hand while the service is stopped.
+
+version = 1
+
+[general]
+notifications = true
+low_battery_percent = 22
+osd = false
+app_profiles = false
+
+[devices.b034-5C8F7AF8]
+name = "MX Master 3S"
+
+[devices.b034-5C8F7AF8.settings]
+dpi = 1600
+dpi_presets = [
+    800,
+    1600,
+    3200,
+]
+wheel_mode = "ratchet"
+smartshift = true
+smartshift_threshold = 12
+smartshift_torque = 70
+hires_scroll = true
+invert_scroll = true
+thumbwheel_invert = false
+haptics = true
+haptics_level = 55
+report_rate_us = 2000
+host_mode = true
+
+[devices.b034-5C8F7AF8.bindings.buttons.back]
+type = "builtin"
+id = "maximize-window"
+
+[devices.b034-5C8F7AF8.bindings.buttons.forward]
+type = "builtin"
+id = "fullscreen"
+
+[devices.b034-5C8F7AF8.bindings.buttons.gesture]
+type = "gestures"
+mode = "directional"
+threshold_mm = 9.0
+trigger = "release"
+repeat_vertical = true
+repeat_horizontal = false
+pan_speed = 1.5
+pan_invert = true
+zoom_speed = 2.0
+
+[devices.b034-5C8F7AF8.bindings.buttons.gesture.up]
+type = "builtin"
+id = "overview"
+
+[devices.b034-5C8F7AF8.bindings.buttons.gesture.down]
+type = "builtin"
+id = "present-windows"
+
+[devices.b034-5C8F7AF8.bindings.buttons.gesture.left]
+type = "builtin"
+id = "workspace-left"
+
+[devices.b034-5C8F7AF8.bindings.buttons.gesture.right]
+type = "builtin"
+id = "workspace-right"
+
+[devices.b034-5C8F7AF8.bindings.buttons.gesture.click]
+type = "builtin"
+id = "search"
+
+[devices.b034-5C8F7AF8.bindings.buttons.middle]
+type = "macro"
+
+[[devices.b034-5C8F7AF8.bindings.buttons.middle.steps]]
+step = "builtin"
+id = "enter"
+
+[[devices.b034-5C8F7AF8.bindings.buttons.middle.steps]]
+step = "delay"
+ms = 100
+
+[[devices.b034-5C8F7AF8.bindings.buttons.middle.steps]]
+step = "keys"
+keys = [
+    "KEY_LEFTCTRL",
+    "KEY_C",
+]
+
+[[devices.b034-5C8F7AF8.bindings.buttons.middle.steps]]
+step = "click"
+button = "left"
+
+[[devices.b034-5C8F7AF8.bindings.buttons.middle.steps]]
+step = "command"
+command = "true"
+
+[devices.b034-5C8F7AF8.bindings.buttons.mode-shift]
+type = "builtin"
+id = "fullscreen-window"
+
+[devices.b034-5C8F7AF8.bindings.thumbwheel]
+type = "actions"
+step_degrees = 30.0
+
+[devices.b034-5C8F7AF8.bindings.thumbwheel.left]
+type = "builtin"
+id = "workspace-left"
+
+[devices.b034-5C8F7AF8.bindings.thumbwheel.right]
+type = "builtin"
+id = "workspace-right"
+
+[devices.b034-5C8F7AF8.bindings.thumbwheel_tap]
+type = "builtin"
+id = "play-pause"
+
+[[devices.b034-5C8F7AF8.profiles]]
+id = "p1a2c3a685b9"
+name = "Firefox"
+apps = ["org.mozilla.firefox"]
+enabled = true
+dpi = 800
+
+[devices.b034-5C8F7AF8.profiles.bindings.buttons.back]
+type = "shift-dpi"
+dpi = 400
+
+[devices.b034-5C8F7AF8.profiles.bindings.thumbwheel]
+type = "default"
+
+[devices.b042-1A2B3C4D]
+name = "MX Master 4"
+profiles = []
+
+[devices.b042-1A2B3C4D.settings]
+dpi_presets = []
+
+[devices.b042-1A2B3C4D.bindings.buttons.gesture]
+type = "gestures"
+mode = "directional"
+threshold_mm = 7.0
+trigger = "move"
+repeat_vertical = false
+repeat_horizontal = false
+pan_speed = 1.0
+pan_invert = false
+zoom_speed = 1.0
+
+[devices.b042-1A2B3C4D.bindings.buttons.gesture.up]
+type = "builtin"
+id = "overview"
+
+[devices.b042-1A2B3C4D.bindings.buttons.gesture.down]
+type = "builtin"
+id = "show-desktop"
+
+[devices.b042-1A2B3C4D.bindings.buttons.gesture.left]
+type = "builtin"
+id = "workspace-left"
+
+[devices.b042-1A2B3C4D.bindings.buttons.gesture.right]
+type = "builtin"
+id = "workspace-right"
+
+[devices.b042-1A2B3C4D.bindings.buttons.gesture.click]
+type = "builtin"
+id = "overview"

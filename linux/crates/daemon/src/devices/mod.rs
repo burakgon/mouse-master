@@ -1,122 +1,60 @@
 //! Device management: hidraw nodes, receivers, and one actor task per device.
 
 pub mod actor;
+pub mod hand;
 pub mod node;
 pub mod snapshot;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::{Mutex, RwLock};
-use serde::Deserialize;
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 
-use crate::actions::Action;
-use crate::actions::exec::Executor;
-use crate::config::{ConfigStore, ThumbwheelBinding};
+use crate::actions::exec::{DeviceRequest, Executor};
+use crate::config::ConfigStore;
+use crate::conflicts::Conflict;
+use crate::dbus::Clients;
+use crate::memory::Memory;
 use crate::notify::Notifier;
 use crate::window::ActiveApp;
 use snapshot::DeviceSnapshot;
 
-/// Events published to clients.
+/// What clients are told.
 #[derive(Debug, Clone)]
 pub enum DaemonEvent {
-    /// Devices were added or removed.
-    DevicesChanged,
-    /// A device's snapshot changed.
-    DeviceChanged(String),
-    /// A diverted control was pressed or released.
-    Button {
-        device: String,
-        control: String,
-        pressed: bool,
-    },
+    /// Something in the state is different now.
+    Changed,
+    /// A control was pressed or released.
+    Button { device: String, control: String, pressed: bool },
     /// Raw motion while a gesture button is held (only while monitoring).
-    Motion {
-        device: String,
-        dx: i32,
-        dy: i32,
-    },
+    Motion { device: String, dx: i32, dy: i32 },
     /// A gesture was recognised.
-    Gesture {
-        device: String,
-        control: String,
-        gesture: String,
-    },
-    ActiveApp(ActiveApp),
-    /// Virtual input became (un)available or conflicting tools started or quit.
-    StatusChanged,
+    Gesture { device: String, control: String, gesture: &'static str },
 }
 
-/// Requests handled by a device actor.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "command", rename_all = "kebab-case")]
+/// What a client asks of one device, and wants to know the outcome of.
+#[derive(Debug)]
 pub enum Command {
-    /// Partial update of the hardware settings (keys of `DeviceSettings`).
-    SetSettings {
-        settings: serde_json::Value,
-    },
-    /// Sets (or with `action: null` removes) a button binding. `profile: null` is the default profile.
-    SetBinding {
-        profile: Option<String>,
-        control: String,
-        action: Option<Action>,
-    },
-    SetThumbwheel {
-        profile: Option<String>,
-        binding: Option<ThumbwheelBinding>,
-    },
-    SetThumbwheelTap {
-        profile: Option<String>,
-        action: Option<Action>,
-    },
-    /// Restores the default bindings of a profile.
-    ResetBindings {
-        profile: Option<String>,
-    },
-    AddProfile {
-        name: String,
-        apps: Vec<String>,
-    },
-    UpdateProfile {
-        id: String,
-        name: Option<String>,
-        apps: Option<Vec<String>>,
-        enabled: Option<bool>,
-        dpi: Option<Option<u16>>,
-    },
-    RemoveProfile {
-        id: String,
-    },
-    SwitchHost {
-        host: u8,
-    },
-    SetHostName {
-        host: u8,
-        name: String,
-    },
-    PlayHaptic {
-        waveform: u8,
-    },
-    /// Runs an action as if triggered by this device (to try it out).
-    RunAction {
-        action: Action,
-    },
-    /// Re-reads everything from the device and applies the configuration again.
-    Refresh,
-    /// Re-evaluates which application profile applies (after general settings changed).
-    Reapply,
+    SwitchHost(u8),
+    SetHostName(u8, String),
+    PlayHaptic(String),
 }
 
-pub type Reply = Result<serde_json::Value, String>;
+pub type Outcome = Result<(), String>;
 
 #[derive(Debug)]
 pub enum DeviceMsg {
     Report(hidpp::Report),
     /// The receiver reported the device going on- or offline.
     Online(bool),
-    Command(Command, oneshot::Sender<Reply>),
+    Command(Command, oneshot::Sender<Outcome>),
+    /// Something an action asks for.
+    Do(DeviceRequest),
+    /// What is set for it, or for all, may be different now.
+    Configure,
     /// The node went away.
     Shutdown,
     /// The service is exiting: restore native behaviour, then acknowledge.
@@ -135,32 +73,30 @@ struct Entry {
     mailbox: Option<Mailbox>,
 }
 
-/// All devices seen during this session, live or disconnected.
+/// All devices that were ever seen, connected or not.
 #[derive(Default)]
 pub struct Registry {
     entries: RwLock<BTreeMap<String, Entry>>,
 }
 
 impl Registry {
-    pub fn publish(&self, snapshot: DeviceSnapshot, mailbox: Option<Mailbox>) -> bool {
-        let id = snapshot.id.clone();
-        let mut entries = self.entries.write();
-        let is_new = !entries.contains_key(&id);
-        let mailbox = mailbox.or_else(|| entries.get(&id).and_then(|e| e.mailbox.clone()));
-        entries.insert(id, Entry { snapshot: Arc::new(snapshot), mailbox });
-        is_new
+    pub fn publish(&self, snapshot: DeviceSnapshot, mailbox: &Mailbox) {
+        let entry = Entry { snapshot: Arc::new(snapshot), mailbox: Some(mailbox.clone()) };
+        self.entries.write().insert(entry.snapshot.id.clone(), entry);
+    }
+
+    /// A device that is known from before.
+    pub fn remember(&self, snapshot: DeviceSnapshot) {
+        let entry = Entry { snapshot: Arc::new(snapshot.away()), mailbox: None };
+        self.entries.write().entry(entry.snapshot.id.clone()).or_insert(entry);
     }
 
     /// Marks a device as disconnected, keeping it listed.
     pub fn detach(&self, id: &str, mailbox: &Mailbox) {
-        let mut entries = self.entries.write();
-        if let Some(entry) = entries.get_mut(id) {
+        if let Some(entry) = self.entries.write().get_mut(id) {
             if entry.mailbox.as_ref().is_some_and(|m| m.same_channel(mailbox)) {
                 entry.mailbox = None;
-                let mut snap = (*entry.snapshot).clone();
-                snap.online = false;
-                snap.busy = false;
-                entry.snapshot = Arc::new(snap);
+                entry.snapshot = Arc::new((*entry.snapshot).clone().away());
             }
         }
     }
@@ -177,8 +113,8 @@ impl Registry {
         self.entries.read().get(id).and_then(|e| e.mailbox.clone())
     }
 
-    pub fn remove(&self, id: &str) -> bool {
-        self.entries.write().remove(id).is_some()
+    pub fn remove(&self, id: &str) {
+        self.entries.write().remove(id);
     }
 
     pub fn mailboxes(&self) -> Vec<Mailbox> {
@@ -196,10 +132,16 @@ pub struct Shared {
     pub active_app: watch::Receiver<ActiveApp>,
     /// False while another user's session has the seat.
     pub present: watch::Receiver<bool>,
-    /// A client asked for live motion events (gesture preview).
+    pub clients: Clients,
+    /// One of them wants to know what the hand does.
     pub monitoring: AtomicBool,
-    /// Running programs that also configure Logitech devices.
-    pub conflicts: Mutex<Vec<&'static str>>,
+    /// Running programs that also take mice over.
+    pub conflicts: Mutex<Vec<Conflict>>,
+    /// Nodes of mice that may not be opened yet.
+    pub denied: Mutex<BTreeSet<PathBuf>>,
+    pub memory: Memory,
+    /// Somebody asked the service to quit.
+    pub quit: Notify,
 }
 
 impl Shared {
@@ -217,11 +159,29 @@ impl Shared {
         self.executor.input().is_none_or(|i| i.available())
     }
 
-    /// Sends a command to a device and waits for the reply.
-    pub async fn command(&self, id: &str, command: Command) -> Reply {
-        let mailbox = self.registry.mailbox(id).ok_or_else(|| format!("device {id} is not connected"))?;
+    /// Tells every device.
+    pub fn tell_all(&self, msg: impl Fn() -> DeviceMsg) {
+        for mailbox in self.registry.mailboxes() {
+            let _ = mailbox.send(msg());
+        }
+    }
+
+    pub fn set_denied(&self, node: &Path, denied: bool) {
+        let changed = match denied {
+            true => self.denied.lock().insert(node.to_path_buf()),
+            false => self.denied.lock().remove(node),
+        };
+        if changed {
+            self.emit(DaemonEvent::Changed);
+        }
+    }
+
+    /// Sends a command to a device and waits for the outcome.
+    pub async fn command(&self, id: &str, command: Command) -> Outcome {
+        const AWAY: &str = "This mouse isn’t connected.";
+        let mailbox = self.registry.mailbox(id).ok_or(AWAY)?;
         let (tx, rx) = oneshot::channel();
-        mailbox.send(DeviceMsg::Command(command, tx)).map_err(|_| "device went away".to_string())?;
-        rx.await.map_err(|_| "device went away".to_string())?
+        mailbox.send(DeviceMsg::Command(command, tx)).map_err(|_| AWAY)?;
+        rx.await.map_err(|_| AWAY)?
     }
 }

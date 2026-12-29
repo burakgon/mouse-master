@@ -6,25 +6,31 @@ use crate::device::Device;
 use crate::error::Result;
 use crate::features::id;
 
-/// Waveforms a device may support, as advertised in its capability bitmap.
+/// Waveforms a device may support, as advertised in its capability bitmap, and what they are called
+/// here. Logitech calls the first ones sharp and damp state change, sharp, damp and subtle collision,
+/// and whisper collision.
 pub const WAVEFORMS: &[(u8, &str)] = &[
-    (0x00, "Sharp state change"),
-    (0x01, "Damp state change"),
-    (0x02, "Sharp collision"),
-    (0x03, "Damp collision"),
-    (0x04, "Subtle collision"),
-    (0x05, "Happy alert"),
-    (0x06, "Angry alert"),
-    (0x07, "Completed"),
-    (0x08, "Square"),
-    (0x09, "Wave"),
-    (0x0A, "Firework"),
-    (0x0B, "Mad"),
-    (0x0C, "Knock"),
-    (0x0D, "Jingle"),
-    (0x0E, "Ringing"),
-    (0x1B, "Whisper collision"),
+    (0x00, "sharp"),
+    (0x01, "damp"),
+    (0x02, "bump"),
+    (0x03, "cushion"),
+    (0x04, "subtle"),
+    (0x1B, "whisper"),
+    (0x05, "happy"),
+    (0x06, "angry"),
+    (0x07, "done"),
+    (0x08, "square"),
+    (0x09, "wave"),
+    (0x0A, "firework"),
+    (0x0B, "mad"),
+    (0x0C, "knock"),
+    (0x0D, "jingle"),
+    (0x0E, "ringing"),
 ];
+
+pub fn waveform(name: &str) -> Option<u8> {
+    WAVEFORMS.iter().find(|w| w.1 == name).map(|w| w.0)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HapticConfig {
@@ -33,14 +39,14 @@ pub struct HapticConfig {
     pub level: u8,
     /// The device only supports four discrete levels (25/50/75/100).
     pub discrete_levels: bool,
-    /// Supported waveform ids.
-    pub waveforms: Vec<u8>,
+    /// Names of the supported waveforms.
+    pub waveforms: Vec<&'static str>,
 }
 
 pub async fn read(dev: &Device) -> Result<HapticConfig> {
     let caps = dev.call(id::HAPTIC, 0, &[]).await?;
     let bitmap = caps.u32(4);
-    let waveforms = WAVEFORMS.iter().map(|(id, _)| *id).filter(|id| *id < 32 && bitmap & (1 << id) != 0).collect();
+    let waveforms = WAVEFORMS.iter().filter(|(id, _)| bitmap & (1 << id) != 0).map(|w| w.1).collect();
     let cfg = dev.call(id::HAPTIC, 1, &[]).await?;
     Ok(HapticConfig {
         enabled: cfg.u8(0) & 0x01 != 0,

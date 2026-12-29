@@ -1,14 +1,19 @@
 //! Mouse Master service.
 
 mod actions;
+mod apps;
 mod config;
+mod conflicts;
+mod contract;
 mod dbus;
 mod devices;
 mod env;
 mod gestures;
 mod hyprland;
 mod input;
+mod memory;
 mod notify;
+mod service;
 mod session;
 mod thumbwheel;
 mod touchpad;
@@ -19,16 +24,17 @@ mod tests;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Notify, broadcast, watch};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use crate::devices::{DaemonEvent, DeviceMsg, Shared};
+use crate::input::InputSink;
+use crate::memory::Memory;
 use crate::window::ActiveApp;
 
 #[derive(Parser, Debug)]
@@ -79,24 +85,23 @@ fn main() -> Result<()> {
 
 async fn run(args: Args) -> Result<()> {
     info!("Mouse Master {} starting", env!("CARGO_PKG_VERSION"));
-    let config_path = match (args.config, args.demo) {
-        (Some(path), _) => path,
-        (None, true) => env::runtime_dir().join("mouse-master-demo.toml"),
-        (None, false) => config::config_path(),
+    let (config_path, memory_path) = match (args.config, args.demo) {
+        (Some(path), _) => (path.clone(), path.with_extension("state.json")),
+        (None, true) => {
+            (env::runtime_dir().join("mouse-master-demo.toml"), env::runtime_dir().join("mouse-master-demo.json"))
+        }
+        (None, false) => (config::config_path(), memory::path()),
     };
+    let memory = Memory::open(memory_path, &config_path);
     let config = config::ConfigStore::open(config_path.clone());
     info!("configuration: {}", config_path.display());
 
-    let input: Option<input::SharedInput> = if args.demo {
-        None
-    } else {
-        let lazy = input::LazyInput::new();
-        tokio::spawn(lazy.clone().keep_trying());
-        Some(lazy)
-    };
+    let lazy = (!args.demo).then(input::LazyInput::new);
+    let input = lazy.clone().map(|i| i as input::SharedInput);
 
     let conn = zbus::Connection::session().await.context("connecting to the session bus")?;
     let (desktop_tx, desktop_rx) = watch::channel(env::detect(&conn).await);
+    let (window_tx, window_rx) = watch::channel(ActiveApp::default());
     let (app_tx, app_rx) = watch::channel(ActiveApp::default());
     let (present_tx, present_rx) = watch::channel(true);
     let (events_tx, _) = broadcast::channel(512);
@@ -113,14 +118,27 @@ async fn run(args: Args) -> Result<()> {
         events: events_tx.clone(),
         active_app: app_rx.clone(),
         present: present_rx,
-        monitoring: AtomicBool::new(false),
+        clients: Default::default(),
+        monitoring: Default::default(),
         conflicts: Default::default(),
+        denied: Default::default(),
+        memory,
+        quit: Notify::new(),
     });
+    for mouse in shared.memory.devices() {
+        shared.registry.remember(mouse);
+    }
+    if let Some(lazy) = lazy.filter(|i| !i.available()) {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            lazy.keep_trying().await;
+            shared.emit(DaemonEvent::Changed);
+        });
+    }
 
-    conn.object_server()
-        .at(dbus::OBJECT_PATH, dbus::DaemonIface { shared: shared.clone(), desktop: desktop_rx.clone() })
-        .await?;
-    conn.object_server().at(dbus::OBJECT_PATH, dbus::TrackerIface { app_tx: app_tx.clone() }).await?;
+    let daemon = dbus::DaemonIface { shared: shared.clone(), turns: Default::default() };
+    conn.object_server().at(dbus::OBJECT_PATH, daemon).await?;
+    conn.object_server().at(dbus::OBJECT_PATH, dbus::TrackerIface { app_tx: window_tx.clone() }).await?;
     let reply = conn
         .request_name_with_flags(dbus::BUS_NAME, zbus::fdo::RequestNameFlags::DoNotQueue.into())
         .await
@@ -129,20 +147,20 @@ async fn run(args: Args) -> Result<()> {
         bail!("another instance of mouse-masterd is already running");
     }
 
-    tokio::spawn(dbus::pump_events(conn.clone(), shared.clone(), events_tx.subscribe()));
-    tokio::spawn(dbus::watch_status(shared.clone()));
+    tokio::spawn(dbus::tell(conn.clone(), shared.clone()));
+    tokio::spawn(memory::keep(shared.clone()));
+    tokio::spawn(conflicts::watch(shared.clone()));
+    tokio::spawn(window::run(conn.clone(), desktop_tx, window_tx));
+    tokio::spawn(window::name(window_rx, app_tx));
     {
-        let shared = shared.clone();
-        let mut rx = app_rx.clone();
+        // The desktop and the app in front are part of the state.
+        let (shared, mut app, mut desktop) = (shared.clone(), app_rx, desktop_rx.clone());
         tokio::spawn(async move {
-            while rx.changed().await.is_ok() {
-                let app = rx.borrow_and_update().clone();
-                tracing::debug!("focused: {} ({})", app.app_id, app.title);
-                shared.emit(DaemonEvent::ActiveApp(app));
+            while tokio::select! { r = app.changed() => r, r = desktop.changed() => r }.is_ok() {
+                shared.emit(DaemonEvent::Changed);
             }
         });
     }
-    tokio::spawn(window::run(conn.clone(), desktop_tx, app_tx));
     if !args.demo {
         tokio::spawn(session::run(present_tx));
     }
@@ -163,7 +181,11 @@ async fn run(args: Args) -> Result<()> {
         tokio::spawn(devices::node::run(shared.clone()));
     }
 
-    wait_for_exit().await;
+    tokio::select! {
+        _ = wait_for_exit() => {}
+        // Whoever has asked for it still gets an answer.
+        _ = shared.quit.notified() => tokio::time::sleep(Duration::from_millis(50)).await,
+    }
     info!("shutting down");
 
     // Give every device a chance to restore its native behaviour.
@@ -182,6 +204,7 @@ async fn run(args: Args) -> Result<()> {
         input.release_all();
     }
     config.flush();
+    shared.memory.save(&shared);
     Ok(())
 }
 

@@ -1,362 +1,223 @@
-//! The session bus API used by the app and the command line tool.
-//!
-//! Complex values travel as JSON strings: the data model evolves faster than a
-//! D-Bus type signature should, and every client (QML, Rust, shell) handles JSON.
+//! The session bus. `Say` and `Said` carry the language of `contract/`, as JSON; the script in KWin says which window is
+//! in front.
 
-use std::os::unix::ffi::OsStrExt;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
+use futures::StreamExt;
+use parking_lot::Mutex;
 use tokio::sync::{broadcast, watch};
-use tracing::{debug, info, warn};
-use zbus::fdo;
+use tokio::time::Instant;
+use tracing::{debug, warn};
+use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
-use crate::actions::Action;
-use crate::actions::catalog;
-use crate::config::{Config, General};
-use crate::devices::{Command, DaemonEvent, DeviceMsg, Shared};
-use crate::env::Desktop;
+use crate::contract::{Message, Reply, Request};
+use crate::devices::{DaemonEvent, DeviceMsg, Shared};
+use crate::memory::VERSION;
 use crate::window::ActiveApp;
 
 pub const BUS_NAME: &str = "io.github.burakgon.MouseMaster.Daemon";
 pub const OBJECT_PATH: &str = "/io/github/burakgon/MouseMaster/Daemon";
 pub const TRACKER_INTERFACE: &str = "io.github.burakgon.MouseMaster.WindowTracker1";
 
-pub struct DaemonIface {
-    pub shared: Arc<Shared>,
-    pub desktop: watch::Receiver<Desktop>,
-}
+/// Changes within this time are told together.
+const TOGETHER: Duration = Duration::from_millis(16);
+/// So is what the hand does while it moves.
+const MOTION: Duration = Duration::from_millis(8);
 
 fn json<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "null".into())
 }
 
-fn bad(msg: impl std::fmt::Display) -> fdo::Error {
-    fdo::Error::InvalidArgs(msg.to_string())
+/// Who listens, by its name on the bus, and whether it wants to know what the hand does.
+#[derive(Default)]
+pub struct Clients(Mutex<HashMap<String, bool>>);
+
+impl Shared {
+    fn listens(&self, client: &str, flag: Option<bool>) {
+        {
+            let mut clients = self.clients.0.lock();
+            let monitors = clients.entry(client.to_string()).or_default();
+            *monitors = flag.unwrap_or(*monitors);
+        }
+        self.monitor();
+    }
+
+    fn leaves(&self, client: &str) {
+        debug!("{client} doesn't listen any more");
+        self.clients.0.lock().remove(client);
+        self.monitor();
+    }
+
+    fn monitor(&self) {
+        let wanted = self.clients.0.lock().values().any(|m| *m);
+        if self.monitoring.swap(wanted, Ordering::Relaxed) != wanted {
+            self.tell_all(|| DeviceMsg::Monitor(wanted));
+        }
+    }
+
+    /// Whether anybody listens, such as a window.
+    pub fn is_heard(&self) -> bool {
+        !self.clients.0.lock().is_empty()
+    }
 }
 
-#[zbus::interface(name = "io.github.burakgon.MouseMaster.Daemon1")]
+/// Waits until a client has left the bus, and forgets it.
+async fn see_off(conn: zbus::Connection, shared: Arc<Shared>, client: String) {
+    let watch = async {
+        let bus = zbus::fdo::DBusProxy::new(&conn).await?;
+        let mut changes = bus.receive_name_owner_changed_with_args(&[(0, client.as_str())]).await?;
+        // It may have left already.
+        if bus.name_has_owner(client.as_str().try_into()?).await? {
+            changes.next().await;
+        }
+        zbus::Result::Ok(())
+    };
+    if let Err(e) = watch.await {
+        warn!("cannot see when {client} leaves: {e}");
+    }
+    shared.leaves(&client);
+}
+
+pub struct DaemonIface {
+    pub shared: Arc<Shared>,
+    /// Every call is handled in a task of its own, and one can overtake another. What replaces settings as a whole takes
+    /// turns, and an older one that comes too late is dropped: by client and by what it is about, the last one's number.
+    pub turns: tokio::sync::Mutex<HashMap<(String, String), u32>>,
+}
+
 impl DaemonIface {
-    #[zbus(property)]
-    fn version(&self) -> &str {
-        env!("CARGO_PKG_VERSION")
-    }
-
-    #[zbus(property)]
-    fn desktop(&self) -> String {
-        json(&*self.desktop.borrow()).trim_matches('"').to_string()
-    }
-
-    /// False when /dev/uinput is not accessible: actions other than device
-    /// settings will not work.
-    #[zbus(property)]
-    fn input_available(&self) -> bool {
-        self.shared.input_available()
-    }
-
-    /// JSON array of device snapshots.
-    fn list_devices(&self) -> String {
-        let snapshots = self.shared.registry.snapshots();
-        json(&snapshots.iter().map(|s| s.as_ref()).collect::<Vec<_>>())
-    }
-
-    fn get_device(&self, id: &str) -> fdo::Result<String> {
-        self.shared.registry.snapshot(id).map(|s| json(&*s)).ok_or_else(|| bad(format!("no device {id}")))
-    }
-
-    /// Runs a device command (see `devices::Command`), returns a JSON result.
-    async fn command(&self, id: &str, command: &str) -> fdo::Result<String> {
-        let command: Command = serde_json::from_str(command).map_err(|e| bad(format!("invalid command: {e}")))?;
-        debug!("command for {id}: {command:?}");
-        match self.shared.command(id, command).await {
-            Ok(v) => Ok(json(&v)),
-            Err(e) => Err(fdo::Error::Failed(e)),
-        }
-    }
-
-    /// Health of the service: virtual input, the desktop, and other tools that
-    /// also take over Logitech buttons (they conflict with Mouse Master).
-    fn get_status(&self) -> String {
-        json(&serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "desktop": *self.desktop.borrow(),
-            "input_available": self.shared.input_available(),
-            "conflicts": *self.shared.conflicts.lock(),
-            "devices": self.shared.registry.snapshots().len(),
-        }))
-    }
-
-    /// Built-in actions available on the current desktop.
-    fn get_catalog(&self) -> String {
-        json(&catalog::catalog(*self.desktop.borrow()))
-    }
-
-    fn get_config(&self) -> String {
-        json(&self.shared.config.get())
-    }
-
-    /// Replaces the whole configuration (import).
-    fn set_config(&self, config: &str) -> fdo::Result<()> {
-        let parsed: Config = serde_json::from_str(config)
-            .or_else(|_| toml::from_str(config))
-            .map_err(|e| bad(format!("invalid configuration: {e}")))?;
-        self.shared.config.replace(parsed);
-        for mailbox in self.shared.registry.mailboxes() {
-            let (tx, _rx) = tokio::sync::oneshot::channel();
-            let _ = mailbox.send(crate::devices::DeviceMsg::Command(Command::Refresh, tx));
-        }
-        Ok(())
-    }
-
-    fn get_general(&self) -> String {
-        json(&self.shared.config.general())
-    }
-
-    /// Partial update of the general settings.
-    fn set_general(&self, patch: &str) -> fdo::Result<()> {
-        let patch: serde_json::Value = serde_json::from_str(patch).map_err(bad)?;
-        let mut current = serde_json::to_value(self.shared.config.general()).map_err(bad)?;
-        let (Some(obj), Some(p)) = (current.as_object_mut(), patch.as_object()) else {
-            return Err(bad("expected an object"));
+    async fn answer(&self, request: &str, client: &str, number: u32, conn: &zbus::Connection) -> Reply {
+        let request = match serde_json::from_str::<Request>(request) {
+            Ok(request) => request,
+            Err(e) => return Reply { error: Some(format!("That isn’t understood: {e}")), ..Default::default() },
         };
-        for (k, v) in p {
-            if !obj.contains_key(k) {
-                return Err(bad(format!("unknown setting {k:?}")));
-            }
-            obj.insert(k.clone(), v.clone());
-        }
-        let general: General = serde_json::from_value(current).map_err(bad)?;
-        self.shared.config.update(|c| c.general = general);
-        // Profile matching depends on `app_profiles`.
-        for mailbox in self.shared.registry.mailboxes() {
-            let (tx, _rx) = tokio::sync::oneshot::channel();
-            let _ = mailbox.send(crate::devices::DeviceMsg::Command(Command::Reapply, tx));
-        }
-        Ok(())
-    }
-
-    /// Removes a disconnected device from the list and forgets its settings.
-    fn forget_device(&self, id: &str) -> fdo::Result<()> {
-        if self.shared.registry.mailbox(id).is_some() {
-            return Err(fdo::Error::Failed("the device is connected".into()));
-        }
-        self.shared.registry.remove(id);
-        self.shared.config.update(|c| c.devices.remove(id));
-        self.shared.emit(DaemonEvent::DevicesChanged);
-        Ok(())
-    }
-
-    /// Enables live input signals: presses of every control and raw motion
-    /// while a gesture button is held (used by the app while it is visible).
-    /// Monitoring stops by itself when the caller leaves the bus.
-    async fn set_monitoring(
-        &self,
-        enabled: bool,
-        #[zbus(header)] header: zbus::message::Header<'_>,
-        #[zbus(connection)] conn: &zbus::Connection,
-    ) {
-        set_monitoring(&self.shared, enabled);
-        if enabled {
-            if let Some(sender) = header.sender().map(|s| s.to_owned()) {
-                let (shared, conn) = (self.shared.clone(), conn.clone());
-                tokio::spawn(async move {
-                    use futures::StreamExt;
-                    let Ok(proxy) = zbus::fdo::DBusProxy::new(&conn).await else { return };
-                    let Ok(mut changes) = proxy.receive_name_owner_changed().await else { return };
-                    // The client may already be gone.
-                    if !proxy.name_has_owner(sender.clone().into()).await.unwrap_or(false) {
-                        set_monitoring(&shared, false);
-                        return;
-                    }
-                    while let Some(signal) = changes.next().await {
-                        if let Ok(args) = signal.args() {
-                            if args.name().as_str() == sender.as_str() && args.new_owner().is_none() {
-                                set_monitoring(&shared, false);
-                                return;
-                            }
-                        }
-                        if !shared.monitoring() {
-                            return;
-                        }
-                    }
-                });
-            }
-        }
-    }
-
-    /// Runs an action that does not need a device (to try it out).
-    fn run_action(&self, action: &str) -> fdo::Result<()> {
-        let action: Action = serde_json::from_str(action).map_err(bad)?;
-        let _ = self.shared.executor.run(&action);
-        Ok(())
-    }
-
-    #[zbus(property)]
-    fn active_app(&self) -> String {
-        json(&*self.shared.active_app.borrow())
-    }
-
-    #[zbus(signal)]
-    async fn devices_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn device_changed(emitter: &SignalEmitter<'_>, id: &str, snapshot: &str) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn button_event(emitter: &SignalEmitter<'_>, id: &str, control: &str, pressed: bool) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn motion_event(emitter: &SignalEmitter<'_>, id: &str, dx: i32, dy: i32) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn gesture_event(emitter: &SignalEmitter<'_>, id: &str, control: &str, gesture: &str) -> zbus::Result<()>;
-
-    /// The focused application changed (JSON `ActiveApp`).
-    #[zbus(signal)]
-    async fn focus_changed(emitter: &SignalEmitter<'_>, app: &str) -> zbus::Result<()>;
-
-    /// What `GetStatus` returns changed.
-    #[zbus(signal)]
-    async fn status_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
-}
-
-/// Other programs that divert Logitech controls; running both leads to
-/// buttons being taken over twice.
-/// Follows virtual input and conflicting tools and tells clients when either
-/// changes. A tool that quits may leave its own settings on the devices, so
-/// they are synchronised again.
-pub async fn watch_status(shared: Arc<Shared>) {
-    let mut input = shared.input_available();
-    loop {
-        let now = tokio::task::spawn_blocking(conflicting_programs).await.unwrap_or_default();
-        let before = std::mem::replace(&mut *shared.conflicts.lock(), now.clone());
-        let started: Vec<_> = now.iter().filter(|p| !before.contains(p)).copied().collect();
-        let quit: Vec<_> = before.iter().filter(|p| !now.contains(p)).copied().collect();
-        if !started.is_empty() {
-            warn!("{} also configures Logitech devices; run only one of them", started.join(" and "));
-        }
-        if !quit.is_empty() {
-            info!("{} quit; applying settings again", quit.join(" and "));
-            for mailbox in shared.registry.mailboxes() {
-                let _ = mailbox.send(DeviceMsg::Resync);
-            }
-        }
-        let input_now = shared.input_available();
-        if !started.is_empty() || !quit.is_empty() || input_now != input {
-            input = input_now;
-            shared.emit(DaemonEvent::StatusChanged);
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-    }
-}
-
-pub fn conflicting_programs() -> Vec<&'static str> {
-    let known: [(&str, &str); 2] = [("solaar", "Solaar"), ("logid", "logiops (logid)")];
-    let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir("/proc") else { return found };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
-            continue;
-        }
-        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else { continue };
-        // argv[0] and, for interpreted programs, argv[1] (python3 /usr/bin/solaar).
-        for arg in cmdline.split(|b| *b == 0).take(2) {
-            let base = std::path::Path::new(std::ffi::OsStr::from_bytes(arg))
-                .file_name()
-                .map(|f| f.to_string_lossy().to_string());
-            if let Some(base) = base {
-                for (process, label) in known {
-                    if base == process && !found.contains(&label) {
-                        found.push(label);
-                    }
+        debug!("{client}: {request:?}");
+        let about = match &request {
+            Request::Hello { flag } => {
+                if !self.shared.clients.0.lock().contains_key(client) {
+                    tokio::spawn(see_off(conn.clone(), self.shared.clone(), client.to_string()));
                 }
+                self.shared.listens(client, *flag);
+                None
             }
+            Request::Monitor { flag } => {
+                if self.shared.clients.0.lock().contains_key(client) {
+                    self.shared.listens(client, Some(*flag));
+                }
+                None
+            }
+            Request::SetDeviceConfig { device, .. } | Request::ResetDevice { device } => Some(device.clone()),
+            Request::SetGeneral { .. } => Some("general".to_string()),
+            _ => None,
+        };
+        let Some(about) = about else { return self.shared.answer(request).await };
+        let mut turns = self.turns.lock().await;
+        let last = turns.entry((client.to_string(), about)).or_default();
+        if number < *last {
+            return Reply { ok: true, ..Default::default() };
         }
+        *last = number;
+        self.shared.answer(request).await
     }
-    found
 }
 
-fn set_monitoring(shared: &Shared, enabled: bool) {
-    let was = shared.monitoring.swap(enabled, Ordering::Relaxed);
-    if was != enabled {
-        for mailbox in shared.registry.mailboxes() {
-            let _ = mailbox.send(crate::devices::DeviceMsg::Monitor(enabled));
-        }
+#[zbus::interface(name = "io.github.burakgon.MouseMaster.Daemon2")]
+impl DaemonIface {
+    #[zbus(property(emits_changed_signal = "const"))]
+    fn version(&self) -> &str {
+        VERSION
     }
+
+    /// `request` is a `Request` in `contract/types.ts`, and the answer a `Reply`.
+    async fn say(
+        &self,
+        request: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> String {
+        let client = header.sender().map(|s| s.to_string()).unwrap_or_default();
+        json(&self.answer(request, &client, header.primary().serial_num().get(), conn).await)
+    }
+
+    /// `message` is a `Message` in `contract/types.ts`.
+    #[zbus(signal)]
+    async fn said(emitter: &SignalEmitter<'_>, message: &str) -> zbus::Result<()>;
 }
 
-/// Receives focus changes from the KWin script.
+/// Hears from the script in KWin which window is in front.
 pub struct TrackerIface {
     pub app_tx: watch::Sender<ActiveApp>,
 }
 
 #[zbus::interface(name = "io.github.burakgon.MouseMaster.WindowTracker1")]
 impl TrackerIface {
-    fn activated(&self, resource_class: &str, desktop_file: &str, caption: &str, pid: i32) {
-        let app = ActiveApp {
-            app_id: resource_class.to_string(),
-            desktop_file: desktop_file.to_string(),
-            title: caption.to_string(),
-            pid,
-        };
-        self.app_tx.send_if_modified(|current| {
-            if current.app_id != app.app_id || current.desktop_file != app.desktop_file {
-                *current = app;
-                true
-            } else {
-                false
-            }
-        });
+    fn activated(&self, resource_class: &str, desktop_file: &str) {
+        let app = ActiveApp::new(resource_class, desktop_file);
+        self.app_tx.send_if_modified(|current| std::mem::replace(current, app.clone()) != app);
     }
 }
 
-/// Forwards internal events to D-Bus signals.
-pub async fn pump_events(conn: zbus::Connection, shared: Arc<Shared>, mut events: broadcast::Receiver<DaemonEvent>) {
-    let iface = match conn.object_server().interface::<_, DaemonIface>(OBJECT_PATH).await {
-        Ok(i) => i,
-        Err(e) => {
-            warn!("cannot emit signals: {e}");
-            return;
+/// Tells clients what happens.
+pub async fn tell(conn: zbus::Connection, shared: Arc<Shared>) {
+    let mut events = shared.events.subscribe();
+    let emitter = match SignalEmitter::new(&conn, OBJECT_PATH) {
+        Ok(emitter) => emitter,
+        Err(e) => return warn!("cannot tell clients anything: {e}"),
+    };
+    let say = async |message: &str| {
+        if let Err(e) = DaemonIface::said(&emitter, message).await {
+            debug!("cannot tell clients: {e}");
         }
     };
-    let emitter = iface.signal_emitter().clone();
+    let mut told = String::new();
+    let mut state_due: Option<Instant> = None;
+    // The motion that wasn't told yet, and when it is.
+    let mut moved: Option<(Instant, String, i32, i32)> = None;
     loop {
-        let event = match events.recv().await {
-            Ok(e) => e,
-            Err(broadcast::error::RecvError::Lagged(n)) => {
-                debug!("signal pump lagged by {n} events");
-                let _ = DaemonIface::devices_changed(&emitter).await;
+        let due = [state_due, moved.as_ref().map(|m| m.0)].into_iter().flatten().min();
+        let event = tokio::select! {
+            biased;
+            event = events.recv() => Some(event),
+            _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => None,
+        };
+        let now = Instant::now();
+        // What the hand has done is told in the order in which it happened.
+        let still_moves = matches!(event, Some(Ok(DaemonEvent::Motion { .. } | DaemonEvent::Changed)));
+        if let Some((_, device, dx, dy)) = moved.take_if(|m| m.0 <= now || !still_moves) {
+            say(&json(&Message::Motion { device: &device, dx, dy })).await;
+        }
+        match event {
+            Some(Ok(DaemonEvent::Changed) | Err(broadcast::error::RecvError::Lagged(_))) => {
+                state_due.get_or_insert(now + TOGETHER);
+            }
+            Some(Ok(_)) if !shared.monitoring() => {}
+            Some(Ok(DaemonEvent::Button { device, control, pressed })) => {
+                say(&json(&Message::Button { device: &device, control: &control, pressed })).await;
+            }
+            Some(Ok(DaemonEvent::Gesture { device, control, gesture })) => {
+                say(&json(&Message::Gesture { device: &device, control: &control, gesture })).await;
+            }
+            Some(Ok(DaemonEvent::Motion { device, dx, dy })) => match &mut moved {
+                Some((_, of, x, y)) if *of == device => (*x, *y) = (*x + dx, *y + dy),
+                _ => moved = Some((now + MOTION, device, dx, dy)),
+            },
+            Some(Err(broadcast::error::RecvError::Closed)) => return,
+            None => {}
+        }
+        if state_due.take_if(|t| *t <= now).is_some() {
+            if !shared.is_heard() {
+                told.clear();
                 continue;
             }
-            Err(broadcast::error::RecvError::Closed) => return,
-        };
-        let result = match event {
-            DaemonEvent::DevicesChanged => DaemonIface::devices_changed(&emitter).await,
-            DaemonEvent::DeviceChanged(id) => match shared.registry.snapshot(&id) {
-                Some(snap) => DaemonIface::device_changed(&emitter, &id, &json(&*snap)).await,
-                None => Ok(()),
-            },
-            DaemonEvent::Button { device, control, pressed } => {
-                DaemonIface::button_event(&emitter, &device, &control, pressed).await
+            let state = json(&Message::State { state: shared.state() });
+            if state != told {
+                say(&state).await;
+                told = state;
             }
-            DaemonEvent::Motion { device, dx, dy } => DaemonIface::motion_event(&emitter, &device, dx, dy).await,
-            DaemonEvent::Gesture { device, control, gesture } => {
-                DaemonIface::gesture_event(&emitter, &device, &control, &gesture).await
-            }
-            DaemonEvent::ActiveApp(app) => {
-                let r = DaemonIface::focus_changed(&emitter, &json(&app)).await;
-                let _ = iface.get().await.active_app_changed(&emitter).await;
-                r
-            }
-            DaemonEvent::StatusChanged => {
-                let _ = iface.get().await.input_available_changed(&emitter).await;
-                DaemonIface::status_changed(&emitter).await
-            }
-        };
-        if let Err(e) = result {
-            debug!("signal emission failed: {e}");
         }
     }
 }

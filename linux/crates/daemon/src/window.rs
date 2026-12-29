@@ -9,26 +9,30 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
+use crate::apps::Apps;
 use crate::dbus::{BUS_NAME, OBJECT_PATH, TRACKER_INTERFACE};
 use crate::env::{self, Desktop};
 use crate::hyprland;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActiveApp {
     /// Wayland app id, X11 class or KWin resource class.
     pub app_id: String,
     /// Desktop file id, when known.
     pub desktop_file: String,
-    pub title: String,
-    pub pid: i32,
+    /// What it calls itself.
+    pub name: String,
 }
 
 impl ActiveApp {
+    pub fn new(app_id: &str, desktop_file: &str) -> ActiveApp {
+        ActiveApp { app_id: app_id.into(), desktop_file: desktop_file.into(), name: String::new() }
+    }
+
     /// Case insensitive match against the app id or desktop file id. A pattern
     /// also matches the last component of a reverse DNS id, so `firefox`
     /// matches `org.mozilla.firefox`.
@@ -55,9 +59,7 @@ fn kwin_script() -> String {
 function report(w) {{
     callDBus("{BUS_NAME}", "{OBJECT_PATH}", "{TRACKER_INTERFACE}", "Activated",
         w ? String(w.resourceClass || "") : "",
-        w ? String(w.desktopFileName || "") : "",
-        w ? String(w.caption || "") : "",
-        w ? Number(w.pid || 0) : 0);
+        w ? String(w.desktopFileName || "") : "");
 }}
 if (workspace.windowActivated) {{
     workspace.windowActivated.connect(report);
@@ -154,6 +156,22 @@ pub async fn run(conn: zbus::Connection, desktop_tx: watch::Sender<Desktop>, app
     }
 }
 
+/// Finds out what the app in front is called, and hands it on.
+pub async fn name(mut from: watch::Receiver<ActiveApp>, to: watch::Sender<ActiveApp>) {
+    let mut apps = Apps::default();
+    while from.changed().await.is_ok() {
+        let app = from.borrow_and_update().clone();
+        let named = tokio::task::spawn_blocking(move || {
+            let named = apps.name(app);
+            (apps, named)
+        });
+        let Ok((kept, app)) = named.await else { return };
+        apps = kept;
+        debug!("in front: {} ({})", app.name, app.app_id);
+        to.send_if_modified(|current| std::mem::replace(current, app.clone()) != app);
+    }
+}
+
 async fn wait_name_vanished(conn: &zbus::Connection, name: &str) {
     use futures::StreamExt;
     let Ok(proxy) = zbus::fdo::DBusProxy::new(conn).await else { return };
@@ -172,30 +190,15 @@ async fn hyprland_events(app_tx: &watch::Sender<ActiveApp>) -> std::io::Result<(
     // Initial state.
     if let Ok(json) = instance.request("j/activewindow").await {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) {
-            let app = ActiveApp {
-                app_id: v["class"].as_str().unwrap_or_default().to_string(),
-                desktop_file: v["initialClass"].as_str().unwrap_or_default().to_string(),
-                title: v["title"].as_str().unwrap_or_default().to_string(),
-                pid: v["pid"].as_i64().unwrap_or(0) as i32,
-            };
-            app_tx.send_replace(app);
+            app_tx.send_replace(ActiveApp::new(v["class"].as_str().unwrap_or_default(), ""));
         }
     }
     let mut lines = instance.events().await?;
     info!("Hyprland window tracker connected");
     while let Some(line) = lines.next_line().await? {
         if let Some(data) = line.strip_prefix("activewindow>>") {
-            let (class, title) = data.split_once(',').unwrap_or((data, ""));
-            let app =
-                ActiveApp { app_id: class.to_string(), desktop_file: String::new(), title: title.to_string(), pid: 0 };
-            app_tx.send_if_modified(|current| {
-                if current.app_id != app.app_id || current.title != app.title {
-                    *current = app;
-                    true
-                } else {
-                    false
-                }
-            });
+            let app = ActiveApp::new(data.split(',').next().unwrap_or_default(), "");
+            app_tx.send_if_modified(|current| std::mem::replace(current, app.clone()) != app);
         }
     }
     Ok(())
@@ -229,12 +232,7 @@ async fn sway_events(app_tx: &watch::Sender<ActiveApp>) -> std::io::Result<()> {
         }
         let c = &v["container"];
         let app_id = c["app_id"].as_str().or_else(|| c["window_properties"]["class"].as_str()).unwrap_or_default();
-        app_tx.send_replace(ActiveApp {
-            app_id: app_id.to_string(),
-            desktop_file: String::new(),
-            title: c["name"].as_str().unwrap_or_default().to_string(),
-            pid: c["pid"].as_i64().unwrap_or(0) as i32,
-        });
+        app_tx.send_replace(ActiveApp::new(app_id, ""));
     }
 }
 
@@ -244,13 +242,12 @@ mod tests {
 
     #[test]
     fn matching() {
-        let app =
-            ActiveApp { app_id: "org.mozilla.firefox".into(), desktop_file: "firefox".into(), ..Default::default() };
+        let app = ActiveApp::new("org.mozilla.firefox", "firefox");
         assert!(app.matches("firefox"));
         assert!(app.matches("Firefox.desktop"));
         assert!(app.matches("org.mozilla.firefox"));
         assert!(!app.matches("fire"));
-        let kde = ActiveApp { app_id: "dolphin".into(), desktop_file: "org.kde.dolphin".into(), ..Default::default() };
+        let kde = ActiveApp::new("dolphin", "org.kde.dolphin");
         assert!(kde.matches("org.kde.dolphin.desktop"));
         assert!(kde.matches("dolphin"));
         assert!(!ActiveApp::default().matches(""));

@@ -13,7 +13,7 @@ use hidpp::{Channel, DEVICE_INDEX_SELF};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-use super::snapshot::ConnectionInfo;
+use super::snapshot::{Connection, Transport};
 use super::{DeviceMsg, Mailbox, Shared, actor};
 
 #[derive(Debug)]
@@ -128,29 +128,30 @@ pub async fn run(shared: Arc<Shared>) {
     }
 }
 
-async fn open_with_retry(info: &NodeInfo) -> Option<(Channel, hidpp::EventReceiver)> {
-    // Access is granted by udev to the active session; right after boot or a
-    // user switch that can take a little while.
+/// Access is granted by udev to the active session: right after boot or a user switch that can take a little while, and
+/// without our rules it only comes once they are installed. So a node that is denied is tried for as long as it is there.
+async fn open_with_retry(shared: &Shared, info: &NodeInfo) -> Option<(Channel, hidpp::EventReceiver)> {
     let mut denied = 0u32;
     let mut failed = 0u32;
     loop {
         match Channel::open(info.clone()) {
-            Ok(c) => return Some(c),
+            Ok(c) => {
+                shared.set_denied(&info.devnode, false);
+                return Some(c);
+            }
             Err(hidpp::Error::Io(e)) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 denied += 1;
-                if denied == 30 {
-                    warn!(
-                        "no permission to open {} — install the Mouse Master udev rules (see README)",
-                        info.devnode.display()
-                    );
-                    return None;
+                if denied == 5 {
+                    warn!("no permission to open {}: the udev rules are missing", info.devnode.display());
+                    shared.set_denied(&info.devnode, true);
                 }
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::time::sleep(Duration::from_secs(if denied < 5 { 1 } else { 2 })).await;
             }
             Err(e) => {
                 failed += 1;
-                if failed == 5 {
-                    warn!("cannot open {}: {e}", info.devnode.display());
+                if failed == 5 || !info.devnode.exists() {
+                    debug!("cannot open {}: {e}", info.devnode.display());
+                    shared.set_denied(&info.devnode, false);
                     return None;
                 }
                 tokio::time::sleep(Duration::from_millis(300 * failed as u64)).await;
@@ -168,7 +169,7 @@ async fn run_node(shared: Arc<Shared>, info: NodeInfo) {
         info.bus,
         info.name
     );
-    let Some((channel, mut events)) = open_with_retry(&info).await else { return };
+    let Some((channel, mut events)) = open_with_retry(&shared, &info).await else { return };
     match receiver::receiver_model(info.vendor_id, info.product_id) {
         Some(model) => run_receiver(shared, channel, &mut events, model).await,
         None => run_direct(shared, channel, &mut events).await,
@@ -177,14 +178,9 @@ async fn run_node(shared: Arc<Shared>, info: NodeInfo) {
 }
 
 async fn run_direct(shared: Arc<Shared>, channel: Channel, events: &mut hidpp::EventReceiver) {
-    let info = channel.info().clone();
-    let connection = ConnectionInfo {
-        bus: info.bus,
-        receiver: None,
-        receiver_kind: None,
-        slot: None,
-        node: info.devnode.to_string_lossy().into_owned(),
-    };
+    let bluetooth = channel.info().bus == hidraw::Bus::Bluetooth;
+    let transport = if bluetooth { Transport::Bluetooth } else { Transport::Usb };
+    let connection = Connection { transport, receiver_name: None };
     let mailbox = actor::spawn(shared, channel, DEVICE_INDEX_SELF, connection);
     while let Some(report) = events.recv().await {
         if mailbox.send(DeviceMsg::Report(report)).is_err() {
@@ -208,18 +204,10 @@ async fn run_receiver(
     if let Err(e) = rx.enable_notifications().await {
         warn!("{}: cannot enable notifications: {e}", model.name);
     }
-    let receiver_name = model.name.to_string();
-    let node = channel.info().devnode.to_string_lossy().into_owned();
+    let connection = Connection { transport: Transport::Receiver, receiver_name: Some(model.name.to_string()) };
     let mut slots: HashMap<u8, Mailbox> = HashMap::new();
     let spawn_slot = |slot: u8, slots: &mut HashMap<u8, Mailbox>| {
-        let connection = ConnectionInfo {
-            bus: hidpp::hidraw::Bus::Usb,
-            receiver: Some(receiver_name.clone()),
-            receiver_kind: Some(model.kind),
-            slot: Some(slot),
-            node: node.clone(),
-        };
-        let mailbox = actor::spawn(shared.clone(), channel.clone(), slot, connection);
+        let mailbox = actor::spawn(shared.clone(), channel.clone(), slot, connection.clone());
         slots.insert(slot, mailbox);
     };
     // Ask for a connection notification for every paired device.

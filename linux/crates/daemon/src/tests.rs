@@ -1,34 +1,38 @@
 //! End to end tests: the real device actors driven by simulated hardware.
 //!
 //! Each test runs the full stack — channel, receiver handling, actor,
-//! gestures, executor — against `hidpp::sim`, and records the input the
-//! service would have sent to uinput.
+//! gestures, executor — against `hidpp::sim`, speaks to it like the window
+//! does, and records the input the service would have sent to uinput.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use evdev::KeyCode as K;
 use hidpp::receiver::ReceiverKind;
 use hidpp::sim::{DeviceSpec, SimCommand, SimHandle, Topology};
-use serde_json::json;
-use tokio::sync::{broadcast, watch};
+use serde_json::{Value, json};
+use tokio::sync::{Notify, broadcast, watch};
 
 use crate::actions::exec::Executor;
 use crate::config::ConfigStore;
-use crate::devices::snapshot::DeviceSnapshot;
-use crate::devices::{Command, DaemonEvent, DeviceMsg, Shared, node};
+use crate::contract::Reply;
+use crate::devices::snapshot::{DeviceSnapshot, Transport};
+use crate::devices::{DaemonEvent, DeviceMsg, Shared, node};
 use crate::env::Desktop;
 use crate::input::{Recorded, RecordingInput, SharedInput};
+use crate::memory::Memory;
 use crate::notify::Notifier;
 use crate::window::ActiveApp;
 
 const DIRECT: u8 = 0xFF;
 const GESTURE: u16 = 0x00C3;
 const BACK: u16 = 0x0053;
+const FORWARD: u16 = 0x0056;
+const MODE_SHIFT: u16 = 0x00C4;
 
-struct Harness {
-    shared: Arc<Shared>,
+pub struct Harness {
+    pub shared: Arc<Shared>,
     input: Arc<RecordingInput>,
     app: watch::Sender<ActiveApp>,
     present: watch::Sender<bool>,
@@ -37,7 +41,7 @@ struct Harness {
 }
 
 impl Harness {
-    fn new() -> Harness {
+    pub fn new() -> Harness {
         let dir = tempfile::tempdir().unwrap();
         let config = ConfigStore::open(dir.path().join("config.toml"));
         let input = Arc::new(RecordingInput::default());
@@ -55,8 +59,12 @@ impl Harness {
             events: events_tx,
             active_app: app_rx,
             present: present_rx,
-            monitoring: AtomicBool::new(false),
+            clients: Default::default(),
+            monitoring: Default::default(),
             conflicts: Default::default(),
+            denied: Default::default(),
+            memory: Memory::open(dir.path().join("state.json"), &dir.path().join("config.toml")),
+            quit: Notify::new(),
         });
         Harness { shared, input, app, present, events, _dir: dir }
     }
@@ -65,21 +73,21 @@ impl Harness {
         node::spawn_sim(self.shared.clone(), topology).unwrap()
     }
 
-    /// Waits until a device with the given name is online and initialized.
-    async fn device(&self, name: &str) -> DeviceSnapshot {
-        self.eventually(|| {
-            self.shared
-                .registry
-                .snapshots()
-                .iter()
-                .find(|s| s.name == name && s.online && !s.busy)
-                .map(|s| (**s).clone())
-        })
-        .await
-        .unwrap_or_else(|| panic!("{name} did not come online"))
+    /// A simulated MX Master 3S over Bluetooth, set up and ready.
+    async fn master(&self) -> (SimHandle, String) {
+        let sim = self.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
+        (sim, self.device("MX Master 3S").await.id)
     }
 
-    async fn eventually<T>(&self, mut f: impl FnMut() -> Option<T>) -> Option<T> {
+    /// Waits until a device with the given name is online and initialized.
+    async fn device(&self, name: &str) -> DeviceSnapshot {
+        let ready = |s: &&Arc<DeviceSnapshot>| s.name == name && s.online && !s.busy;
+        self.eventually(|| self.shared.registry.snapshots().iter().find(ready).map(|s| (**s).clone()))
+            .await
+            .unwrap_or_else(|| panic!("{name} did not come online"))
+    }
+
+    pub async fn eventually<T>(&self, mut f: impl FnMut() -> Option<T>) -> Option<T> {
         for _ in 0..200 {
             if let Some(v) = f() {
                 return Some(v);
@@ -89,13 +97,36 @@ impl Harness {
         None
     }
 
-    async fn command(&self, id: &str, command: serde_json::Value) {
-        let command: Command = serde_json::from_value(command).unwrap();
-        self.shared.command(id, command).await.unwrap();
+    /// What a client asks for, in the words of the contract.
+    async fn ask(&self, request: Value) -> Reply {
+        let reply = self.shared.answer(serde_json::from_value(request).unwrap()).await;
+        self.settle().await;
+        reply
+    }
+
+    pub async fn say(&self, request: Value) {
+        let reply = self.ask(request.clone()).await;
+        assert!(reply.ok, "{request}: {:?}", reply.error);
+    }
+
+    /// Changes something in what is set for a device like the window does: all of it goes back. `null` takes it away.
+    pub async fn set(&self, id: &str, path: &str, value: Value) {
+        let mut config = serde_json::to_value(self.shared.config.device(id)).unwrap();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        let parent = config.pointer_mut(parent).unwrap_or_else(|| panic!("no {parent}")).as_object_mut().unwrap();
+        match value {
+            Value::Null => parent.remove(key),
+            value => parent.insert(key.into(), value),
+        };
+        self.say(json!({ "cmd": "set-device-config", "device": id, "deviceConfig": config })).await;
+    }
+
+    pub async fn bind(&self, id: &str, control: &str, action: Value) {
+        self.set(id, &format!("/bindings/buttons/{control}"), action).await;
     }
 
     /// Waits for recorded input to settle and returns it.
-    async fn input(&self) -> Vec<Recorded> {
+    pub async fn input(&self) -> Vec<Recorded> {
         let mut all = Vec::new();
         let mut quiet = 0;
         while quiet < 5 {
@@ -112,9 +143,29 @@ impl Harness {
     }
 
     /// Lets the simulation and the actor process everything sent so far.
-    async fn settle(&self) {
+    pub async fn settle(&self) {
         tokio::time::sleep(Duration::from_millis(60)).await;
     }
+
+    /// The presses that clients were told since the last time.
+    fn presses(&mut self) -> Vec<(String, bool)> {
+        let mut presses = Vec::new();
+        while let Ok(ev) = self.events.try_recv() {
+            if let DaemonEvent::Button { control, pressed, .. } = ev {
+                presses.push((control, pressed));
+            }
+        }
+        presses
+    }
+
+    fn monitor(&self, on: bool) {
+        self.shared.monitoring.store(on, Ordering::Relaxed);
+        self.shared.tell_all(|| DeviceMsg::Monitor(on));
+    }
+}
+
+fn keys(keys: &[&str]) -> Value {
+    json!({ "type": "keys", "keys": keys })
 }
 
 fn tap(keys: &[K]) -> Vec<Recorded> {
@@ -123,44 +174,52 @@ fn tap(keys: &[K]) -> Vec<Recorded> {
     v
 }
 
+fn scrolled(input: &[Recorded]) -> (i32, i32) {
+    let each = input.iter().map(|r| if let Recorded::Scroll(v, h) = r { (*v, *h) } else { (0, 0) });
+    each.fold((0, 0), |sum, s| (sum.0 + s.0, sum.1 + s.1))
+}
+
 /// Raw counts for a distance in millimetres at 1000 DPI.
 fn mm(v: f32) -> i16 {
     (v / 25.4 * 1000.0).round() as i16
 }
 
+/// How a control reports: 0x01 diverted, 0x10 with its motion, 0x100 analytics.
+async fn reporting(sim: &SimHandle, cid: u16) -> u16 {
+    sim.snapshot(DIRECT).await.unwrap().reporting.get(&cid).copied().unwrap_or(0)
+}
+
 #[tokio::test]
 async fn first_connection_sets_up_gestures() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
+    let (sim, id) = h.master().await;
+    assert_eq!(id, "b034-5C8F7AF8");
     let dev = h.device("MX Master 3S").await;
-    assert_eq!(dev.id, "b034-5C8F7AF8");
-    assert!(matches!(dev.config.bindings.buttons.get("gesture"), Some(crate::actions::Action::Gestures(_))));
+    assert_eq!((dev.maker.as_deref(), dev.kind.as_str()), (Some("Logitech"), "mouse"));
+    assert!(!dev.controls.iter().any(|c| c.key == "left"));
+    let config = h.shared.config.device(&id);
+    assert_eq!(config.name, "MX Master 3S");
+    assert!(matches!(config.bindings.buttons.get("gesture"), Some(crate::actions::Action::Gestures(_))));
     // The gesture button is diverted with raw XY; nothing else is touched.
-    let state = sim.snapshot(DIRECT).await.unwrap();
-    assert_eq!(state.reporting.get(&GESTURE), Some(&0x11));
-    assert_eq!(state.reporting.get(&BACK).copied().unwrap_or(0), 0);
-    assert!(!state.thumb_diverted);
+    assert_eq!(reporting(&sim, GESTURE).await, 0x11);
+    assert_eq!(reporting(&sim, BACK).await, 0);
+    assert!(!sim.snapshot(DIRECT).await.unwrap().thumb_diverted);
 }
 
 #[tokio::test]
 async fn gesture_directions_and_click() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    let keys = |k: &[&str]| json!({ "type": "keys", "keys": k });
-    h.command(
-        &dev.id,
-        json!({ "command": "set-binding", "profile": null, "control": "gesture", "action": {
-            "type": "gestures",
-            "up": keys(&["KEY_LEFTMETA", "KEY_UP"]),
-            "down": keys(&["KEY_LEFTMETA", "KEY_DOWN"]),
-            "left": keys(&["KEY_LEFTMETA", "KEY_LEFT"]),
-            "right": keys(&["KEY_LEFTMETA", "KEY_RIGHT"]),
-            "click": keys(&["KEY_LEFTMETA"]),
-            "threshold_mm": 5.0
-        }}),
-    )
-    .await;
+    let (sim, id) = h.master().await;
+    let gestures = json!({
+        "type": "gestures",
+        "up": keys(&["KEY_LEFTMETA", "KEY_UP"]),
+        "down": keys(&["KEY_LEFTMETA", "KEY_DOWN"]),
+        "left": keys(&["KEY_LEFTMETA", "KEY_LEFT"]),
+        "right": keys(&["KEY_LEFTMETA", "KEY_RIGHT"]),
+        "click": keys(&["KEY_LEFTMETA"]),
+        "thresholdMM": 5
+    });
+    h.bind(&id, "gesture", gestures).await;
 
     // Hold, move 8 mm up in steps, release: one "up".
     sim.press(DIRECT, &[GESTURE]);
@@ -185,15 +244,20 @@ async fn gesture_directions_and_click() {
 }
 
 #[tokio::test]
+async fn gestures_leave_the_click_to_the_button() {
+    let h = Harness::new();
+    let (sim, id) = h.master().await;
+    h.bind(&id, "back", json!({ "type": "gestures", "click": { "type": "default" } })).await;
+    sim.press(DIRECT, &[BACK]);
+    sim.release_all(DIRECT);
+    assert_eq!(h.input().await, tap(&[K::BTN_SIDE]));
+}
+
+#[tokio::test]
 async fn pan_gesture_scrolls() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.command(
-        &dev.id,
-        json!({ "command": "set-binding", "control": "gesture", "action": { "type": "gestures", "mode": "pan" } }),
-    )
-    .await;
+    let (sim, id) = h.master().await;
+    h.bind(&id, "gesture", json!({ "type": "gestures", "mode": "pan" })).await;
     sim.press(DIRECT, &[GESTURE]);
     sim.motion(DIRECT, 0, 0);
     for _ in 0..6 {
@@ -201,21 +265,19 @@ async fn pan_gesture_scrolls() {
     }
     sim.release_all(DIRECT);
     let input = h.input().await;
-    let vertical: i32 = input.iter().map(|r| if let Recorded::Scroll(v, _) = r { *v } else { 0 }).sum();
-    assert!((-250..=-230).contains(&vertical), "{input:?}");
+    assert!((-250..=-230).contains(&scrolled(&input).0), "{input:?}");
     assert!(!input.iter().any(|r| matches!(r, Recorded::Key(..))), "pan must not click: {input:?}");
 }
 
 #[tokio::test]
 async fn zoom_pinches_with_the_thumbwheel_and_gestures() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
+    let (sim, id) = h.master().await;
     let pinched = |input: &[Recorded]| -> f64 {
         input.iter().map(|r| if let Recorded::Pinch(f) = r { *f } else { 1.0 }).product()
     };
 
-    h.command(&dev.id, json!({ "command": "set-thumbwheel", "binding": { "type": "zoom" } })).await;
+    h.set(&id, "/bindings/thumbwheel", json!({ "type": "zoom" })).await;
     assert!(sim.snapshot(DIRECT).await.unwrap().thumb_diverted);
     // A third of a turn to the right (40 units, default direction -1) doubles the zoom.
     sim.send(SimCommand::Thumbwheel { slot: DIRECT, rotation: -40, status: 1, flags: 0 });
@@ -224,11 +286,7 @@ async fn zoom_pinches_with_the_thumbwheel_and_gestures() {
     assert!((pinched(&input) - 2.0).abs() < 1e-3, "{input:?}");
     assert_eq!(input.last(), Some(&Recorded::PinchEnd));
 
-    h.command(
-        &dev.id,
-        json!({ "command": "set-binding", "control": "gesture", "action": { "type": "gestures", "mode": "zoom" } }),
-    )
-    .await;
+    h.bind(&id, "gesture", json!({ "type": "gestures", "mode": "zoom" })).await;
     sim.press(DIRECT, &[GESTURE]);
     sim.motion(DIRECT, 0, 0);
     for _ in 0..6 {
@@ -244,39 +302,39 @@ async fn zoom_pinches_with_the_thumbwheel_and_gestures() {
 #[tokio::test]
 async fn remapped_button_holds_keys() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.command(
-        &dev.id,
-        json!({ "command": "set-binding", "control": "back", "action": { "type": "keys", "keys": ["KEY_LEFTCTRL", "KEY_Z"] } }),
-    )
-    .await;
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&BACK), Some(&0x01));
+    let (sim, id) = h.master().await;
+    h.bind(&id, "back", keys(&["KEY_LEFTCTRL", "KEY_Z"])).await;
+    assert_eq!(reporting(&sim, BACK).await, 0x01);
     sim.press(DIRECT, &[BACK]);
     assert_eq!(h.input().await, vec![Recorded::Key(K::KEY_LEFTCTRL, true), Recorded::Key(K::KEY_Z, true)]);
     sim.release_all(DIRECT);
     assert_eq!(h.input().await, vec![Recorded::Key(K::KEY_Z, false), Recorded::Key(K::KEY_LEFTCTRL, false)]);
 
+    // A mouse button is held as well, whichever way it is written.
+    for click in [json!({ "type": "mouse", "button": "middle" }), json!({ "type": "builtin", "id": "middle-click" })] {
+        h.bind(&id, "back", click).await;
+        sim.press(DIRECT, &[BACK]);
+        assert_eq!(h.input().await, vec![Recorded::Key(K::BTN_MIDDLE, true)]);
+        sim.release_all(DIRECT);
+        assert_eq!(h.input().await, vec![Recorded::Key(K::BTN_MIDDLE, false)]);
+    }
+
     // Back to default: no longer diverted.
-    h.command(&dev.id, json!({ "command": "set-binding", "control": "back", "action": null })).await;
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&BACK), Some(&0x00));
+    h.bind(&id, "back", Value::Null).await;
+    assert_eq!(reporting(&sim, BACK).await, 0);
 }
 
 #[tokio::test]
 async fn thumbwheel_actions_and_scroll_speed() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.command(
-        &dev.id,
-        json!({ "command": "set-thumbwheel", "binding": {
-            "type": "actions",
-            "left": { "type": "builtin", "id": "volume-down" },
-            "right": { "type": "builtin", "id": "volume-up" },
-            "step_degrees": 30.0
-        }}),
-    )
-    .await;
+    let (sim, id) = h.master().await;
+    let steps = json!({
+        "type": "actions",
+        "left": { "type": "builtin", "id": "volume-down" },
+        "right": { "type": "builtin", "id": "volume-up" },
+        "stepDegrees": 30
+    });
+    h.set(&id, "/bindings/thumbwheel", steps).await;
     assert!(sim.snapshot(DIRECT).await.unwrap().thumb_diverted);
     // 30 degrees is 10 diverted units; the MX Master's default direction is -1.
     sim.send(SimCommand::Thumbwheel { slot: DIRECT, rotation: -25, status: 1, flags: 0 });
@@ -285,18 +343,16 @@ async fn thumbwheel_actions_and_scroll_speed() {
     assert_eq!(h.input().await, [tap(&[K::KEY_VOLUMEDOWN]), tap(&[K::KEY_VOLUMEDOWN])].concat());
 
     // Inverted scrolling at double speed.
-    h.command(&dev.id, json!({ "command": "set-settings", "settings": { "thumbwheel_invert": true } })).await;
-    h.command(&dev.id, json!({ "command": "set-thumbwheel", "binding": { "type": "scroll", "speed": 2.0 } })).await;
+    h.set(&id, "/settings/thumbwheelInvert", json!(true)).await;
+    h.set(&id, "/bindings/thumbwheel", json!({ "type": "scroll", "speed": 2 })).await;
     let state = sim.snapshot(DIRECT).await.unwrap();
     assert!(state.thumb_diverted && !state.thumb_inverted, "inverted in software while diverted");
     sim.send(SimCommand::Thumbwheel { slot: DIRECT, rotation: -10, status: 1, flags: 0 });
-    let input = h.input().await;
-    let horizontal: i32 = input.iter().map(|r| if let Recorded::Scroll(_, x) = r { *x } else { 0 }).sum();
     // 10 units = 1.5 native notches = 180 units, doubled and inverted.
-    assert_eq!(horizontal, -360, "{input:?}");
+    assert_eq!(scrolled(&h.input().await).1, -360);
 
-    // Default again: the wheel goes back to native, keeping the inversion in the device.
-    h.command(&dev.id, json!({ "command": "set-thumbwheel", "binding": null })).await;
+    // Native again: the inversion moves into the device.
+    h.set(&id, "/bindings/thumbwheel", json!({ "type": "native" })).await;
     let state = sim.snapshot(DIRECT).await.unwrap();
     assert!(!state.thumb_diverted && state.thumb_inverted);
 }
@@ -304,106 +360,77 @@ async fn thumbwheel_actions_and_scroll_speed() {
 #[tokio::test]
 async fn application_profiles_switch_bindings() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    let id = dev.id.clone();
-    let profile = h
-        .shared
-        .command(
-            &id,
-            serde_json::from_value(json!({ "command": "add-profile", "name": "Firefox", "apps": ["firefox"] }))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let profile = profile.as_str().unwrap().to_string();
-    h.command(
-        &id,
-        json!({ "command": "set-binding", "profile": profile, "control": "back",
-        "action": { "type": "keys", "keys": ["KEY_LEFTCTRL", "KEY_W"] } }),
-    )
-    .await;
+    let (sim, id) = h.master().await;
+    let profile = json!({ "id": "p1", "name": "Firefox", "apps": ["Firefox"], "enabled": true, "dpi": 2000,
+        "bindings": { "buttons": { "back": keys(&["KEY_LEFTCTRL", "KEY_W"]) } } });
+    h.set(&id, "/settings/dpi", json!(1200)).await;
+    h.set(&id, "/profiles", json!([profile])).await;
     // Not focused yet: back is native, not diverted.
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&BACK).copied().unwrap_or(0), 0);
+    assert_eq!(reporting(&sim, BACK).await, 0);
 
-    h.app.send_replace(ActiveApp { app_id: "org.mozilla.firefox".into(), ..Default::default() });
-    let active = h.eventually(|| h.shared.registry.snapshot(&id).and_then(|s| s.active_profile.clone())).await;
-    assert_eq!(active.as_deref(), Some(profile.as_str()));
+    h.app.send_replace(ActiveApp::new("org.mozilla.firefox", ""));
     h.settle().await;
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&BACK), Some(&0x01));
+    let active = h.shared.registry.snapshot(&id).unwrap().active_profile.clone();
+    assert_eq!(active.as_deref(), Some("p1"));
+    assert_eq!(reporting(&sim, BACK).await, 0x01);
+    assert_eq!(sim.snapshot(DIRECT).await.unwrap().dpi, 2000);
     sim.press(DIRECT, &[BACK]);
     sim.release_all(DIRECT);
     assert_eq!(h.input().await, tap(&[K::KEY_LEFTCTRL, K::KEY_W]));
 
     // Another application: the default bindings return.
-    h.app.send_replace(ActiveApp { app_id: "org.kde.dolphin".into(), ..Default::default() });
-    h.eventually(|| h.shared.registry.snapshot(&id).filter(|s| s.active_profile.is_none()).map(|_| ())).await.unwrap();
+    h.app.send_replace(ActiveApp::new("org.kde.dolphin", ""));
     h.settle().await;
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&BACK), Some(&0x00));
+    assert_eq!(h.shared.registry.snapshot(&id).unwrap().active_profile, None);
+    assert_eq!(reporting(&sim, BACK).await, 0);
+    assert_eq!(sim.snapshot(DIRECT).await.unwrap().dpi, 1200);
 }
 
 #[tokio::test]
 async fn profile_change_waits_for_release() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    let id = dev.id.clone();
-    let profile = h
-        .shared
-        .command(
-            &id,
-            serde_json::from_value(json!({ "command": "add-profile", "name": "Editor", "apps": ["editor"] })).unwrap(),
-        )
-        .await
-        .unwrap();
+    let (sim, id) = h.master().await;
     // In the editor the gesture button keeps its native behaviour.
-    h.command(
-        &id,
-        json!({ "command": "set-binding", "profile": profile, "control": "gesture", "action": { "type": "default" } }),
-    )
-    .await;
-    h.command(
-        &id,
-        json!({ "command": "set-binding", "control": "gesture", "action": {
-        "type": "gestures", "up": { "type": "keys", "keys": ["KEY_F1"] }, "threshold_mm": 5.0 } }),
-    )
-    .await;
+    let profile = json!({ "id": "p1", "name": "Editor", "apps": ["editor"], "enabled": true,
+        "bindings": { "buttons": { "gesture": { "type": "default" } } } });
+    h.set(&id, "/profiles", json!([profile])).await;
+    h.bind(&id, "gesture", json!({ "type": "gestures", "up": keys(&["KEY_F1"]), "thresholdMM": 5 })).await;
     // A gesture switches focus to the "editor" application while the button is held...
     sim.press(DIRECT, &[GESTURE]);
     sim.motion(DIRECT, 0, 0);
     sim.motion(DIRECT, 0, mm(-8.0));
     h.settle().await;
-    h.app.send_replace(ActiveApp { app_id: "editor".into(), ..Default::default() });
+    h.app.send_replace(ActiveApp::new("editor", ""));
     h.settle().await;
     // ...the gesture button stays diverted until it is released, so the release is not lost.
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&GESTURE), Some(&0x11));
+    assert_eq!(reporting(&sim, GESTURE).await, 0x11);
     sim.release_all(DIRECT);
     assert_eq!(h.input().await, tap(&[K::KEY_F1]));
     h.settle().await;
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&GESTURE), Some(&0x00));
+    assert_eq!(reporting(&sim, GESTURE).await, 0);
 }
 
 #[tokio::test]
 async fn settings_are_applied_and_restored_after_power_cycle() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.command(
-        &dev.id,
-        json!({ "command": "set-settings", "settings": { "dpi": 1234, "smartshift": false, "invert_scroll": true } }),
-    )
-    .await;
+    let (sim, id) = h.master().await;
+    h.set(&id, "/settings", json!({ "dpi": 1234, "smartShift": false, "invertScroll": true })).await;
     let state = sim.snapshot(DIRECT).await.unwrap();
     assert_eq!(state.dpi, 1250, "snapped to the 50 DPI step");
     assert_eq!(state.auto_disengage, 255);
     assert_eq!(state.hires_mode & 0x04, 0x04);
-    let snap = h.shared.registry.snapshot(&dev.id).unwrap();
-    assert_eq!(snap.config.settings.dpi, Some(1250));
+    assert_eq!(h.shared.config.device(&id).settings.dpi, Some(1250));
+
+    // Taken away again: as the mouse has it.
+    h.set(&id, "/settings", json!({})).await;
+    let state = sim.snapshot(DIRECT).await.unwrap();
+    assert_eq!((state.dpi, state.hires_mode & 0x04), (1000, 0));
+    assert_ne!(state.auto_disengage, 255);
 
     // The device forgets its diversions; the service puts them back.
     sim.send(SimCommand::PowerCycle { slot: DIRECT });
     for _ in 0..100 {
-        if sim.snapshot(DIRECT).await.unwrap().reporting.get(&GESTURE) == Some(&0x11) {
+        if reporting(&sim, GESTURE).await == 0x11 {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -414,37 +441,41 @@ async fn settings_are_applied_and_restored_after_power_cycle() {
 #[tokio::test]
 async fn dpi_cycle_from_a_button() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.command(
-        &dev.id,
-        json!({ "command": "set-settings", "settings": { "dpi_presets": [800, 1600, 3200], "dpi": 800 } }),
-    )
-    .await;
-    h.command(&dev.id, json!({ "command": "set-binding", "control": "mode-shift", "action": { "type": "builtin", "id": "dpi-cycle" } })).await;
+    let (sim, id) = h.master().await;
+    h.set(&id, "/settings", json!({ "dpiPresets": [800, 1600, 3200], "dpi": 800 })).await;
+    h.bind(&id, "mode-shift", json!({ "type": "builtin", "id": "dpi-cycle" })).await;
     for expected in [1600, 3200, 800] {
-        sim.press(DIRECT, &[0x00C4]);
+        sim.press(DIRECT, &[MODE_SHIFT]);
         sim.release_all(DIRECT);
         h.settle().await;
         assert_eq!(sim.snapshot(DIRECT).await.unwrap().dpi, expected);
+        assert_eq!(h.shared.config.device(&id).settings.dpi, Some(expected));
     }
+    // In a macro as well.
+    let steps = json!([{ "step": "builtin", "id": "dpi-cycle" }, { "step": "delay", "ms": 1 }, { "step": "builtin", "id": "dpi-cycle" }]);
+    h.bind(&id, "mode-shift", json!({ "type": "macro", "steps": steps })).await;
+    sim.press(DIRECT, &[MODE_SHIFT]);
+    sim.release_all(DIRECT);
+    h.settle().await;
+    assert_eq!(sim.snapshot(DIRECT).await.unwrap().dpi, 3200);
 }
 
 #[tokio::test]
 async fn precision_mode_while_held() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.command(
-        &dev.id,
-        json!({ "command": "set-binding", "control": "forward", "action": { "type": "shift-dpi", "dpi": 400 } }),
-    )
-    .await;
-    sim.press(DIRECT, &[0x0056]);
+    let (sim, id) = h.master().await;
+    h.bind(&id, "forward", json!({ "type": "shift-dpi", "dpi": 400 })).await;
+    sim.press(DIRECT, &[FORWARD]);
     h.settle().await;
     assert_eq!(sim.snapshot(DIRECT).await.unwrap().dpi, 400);
     sim.release_all(DIRECT);
     h.settle().await;
+    assert_eq!(sim.snapshot(DIRECT).await.unwrap().dpi, 1000);
+
+    // The service stops while it is held: the mouse isn't left slow.
+    sim.press(DIRECT, &[FORWARD]);
+    h.settle().await;
+    stop(&h, &id).await;
     assert_eq!(sim.snapshot(DIRECT).await.unwrap().dpi, 1000);
 }
 
@@ -453,70 +484,64 @@ async fn receiver_devices_reconnect() {
     let h = Harness::new();
     let sim = h.sim(Topology::Receiver { kind: ReceiverKind::Bolt, devices: vec![DeviceSpec::mx_master_4()] });
     let dev = h.device("MX Master 4").await;
-    assert_eq!(dev.connection.receiver.as_deref(), Some("Bolt Receiver"));
-    assert!(dev.capabilities.haptics.is_some());
-    assert!(dev.capabilities.smartshift.as_ref().is_some_and(|s| s.torque));
+    assert_eq!(dev.connection.transport, Transport::Receiver);
+    assert_eq!(dev.connection.receiver_name.as_deref(), Some("Bolt Receiver"));
+    assert!(dev.capabilities.haptics && dev.capabilities.smart_shift_torque);
     assert_eq!(sim.snapshot(1).await.unwrap().reporting.get(&GESTURE), Some(&0x11));
 
     // Asleep: offline, diversions lost. Awake: everything is applied again.
     sim.send(SimCommand::Online { slot: 1, online: false });
     h.eventually(|| h.shared.registry.snapshot(&dev.id).filter(|s| !s.online).map(|_| ())).await.expect("went offline");
     assert!(sim.snapshot(1).await.unwrap().reporting.is_empty());
+    // What is set meanwhile counts as soon as it is back.
+    h.set(&dev.id, "/settings/dpi", json!(2000)).await;
     sim.send(SimCommand::Online { slot: 1, online: true });
     h.device("MX Master 4").await;
     h.settle().await;
-    assert_eq!(sim.snapshot(1).await.unwrap().reporting.get(&GESTURE), Some(&0x11));
+    let state = sim.snapshot(1).await.unwrap();
+    assert_eq!((state.reporting.get(&GESTURE), state.dpi), (Some(&0x11), 2000));
 
-    // Haptics.
-    h.command(&dev.id, json!({ "command": "play-haptic", "waveform": 4 })).await;
+    // The mouse taps the hand, by the names that it says it knows.
+    let tap = dev.capabilities.waveforms.iter().find(|w| *w == "subtle").unwrap();
+    h.say(json!({ "cmd": "play-haptic", "device": dev.id, "name": tap })).await;
     assert_eq!(sim.snapshot(1).await.unwrap().haptics_played, vec![4]);
+    assert!(!h.ask(json!({ "cmd": "play-haptic", "device": dev.id, "name": "earthquake" })).await.ok);
 }
 
 #[tokio::test]
 async fn presses_of_native_controls_are_reported_while_monitoring() {
     let mut h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.shared.monitoring.store(true, std::sync::atomic::Ordering::Relaxed);
-    h.shared.registry.mailbox(&dev.id).unwrap().send(DeviceMsg::Monitor(true)).unwrap();
+    let (sim, _) = h.master().await;
+    h.monitor(true);
     h.settle().await;
     // Back keeps its native function, but its presses are reported.
-    let state = sim.snapshot(DIRECT).await.unwrap();
-    assert_eq!(state.reporting.get(&BACK), Some(&0x100));
-    while h.events.try_recv().is_ok() {}
+    assert_eq!(reporting(&sim, BACK).await, 0x100);
+    h.presses();
     sim.press(DIRECT, &[BACK]);
     sim.release_all(DIRECT);
     h.settle().await;
-    let mut presses = Vec::new();
-    while let Ok(ev) = h.events.try_recv() {
-        if let DaemonEvent::Button { control, pressed, .. } = ev {
-            presses.push((control, pressed));
-        }
-    }
-    assert_eq!(presses, vec![("back".to_string(), true), ("back".to_string(), false)]);
+    assert_eq!(h.presses(), vec![("back".to_string(), true), ("back".to_string(), false)]);
     assert!(h.input().await.is_empty(), "native controls must not trigger actions");
 
     // Monitoring off: analytics are turned off again.
-    h.shared.registry.mailbox(&dev.id).unwrap().send(DeviceMsg::Monitor(false)).unwrap();
+    h.monitor(false);
     h.settle().await;
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&BACK), Some(&0x000));
+    assert_eq!(reporting(&sim, BACK).await, 0);
 }
 
 #[tokio::test]
 async fn devices_are_released_while_another_user_is_active() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.command(
-        &dev.id,
-        json!({ "command": "set-binding", "control": "back", "action": { "type": "keys", "keys": ["KEY_F1"] } }),
-    )
-    .await;
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&BACK), Some(&0x01));
+    let (sim, id) = h.master().await;
+    h.bind(&id, "back", keys(&["KEY_F1"])).await;
+    h.bind(&id, "forward", keys(&["KEY_F2"])).await;
+    assert_eq!(reporting(&sim, BACK).await, 0x01);
 
-    // Another user switches in: everything goes back to native and presses do nothing.
+    // Another user switches in: what is held is let go, everything goes back to native, and presses do nothing.
+    sim.press(DIRECT, &[FORWARD]);
+    assert_eq!(h.input().await, vec![Recorded::Key(K::KEY_F2, true)]);
     h.present.send_replace(false);
-    h.settle().await;
+    assert_eq!(h.input().await, vec![Recorded::Key(K::KEY_F2, false)]);
     let state = sim.snapshot(DIRECT).await.unwrap();
     assert!(state.reporting.values().all(|f| *f == 0), "{:?}", state.reporting);
     sim.press(DIRECT, &[GESTURE]);
@@ -526,12 +551,35 @@ async fn devices_are_released_while_another_user_is_active() {
     // Back at the seat: the configuration is applied again.
     h.present.send_replace(true);
     h.settle().await;
-    let state = sim.snapshot(DIRECT).await.unwrap();
-    assert_eq!(state.reporting.get(&BACK), Some(&0x01));
-    assert_eq!(state.reporting.get(&GESTURE), Some(&0x11));
+    assert_eq!((reporting(&sim, BACK).await, reporting(&sim, GESTURE).await), (0x01, 0x11));
     sim.press(DIRECT, &[BACK]);
     sim.release_all(DIRECT);
     assert_eq!(h.input().await, tap(&[K::KEY_F1]));
+}
+
+#[tokio::test]
+async fn paused_every_mouse_is_as_it_came() {
+    let mut h = Harness::new();
+    let (sim, id) = h.master().await;
+    h.bind(&id, "back", keys(&["KEY_F1"])).await;
+    h.set(&id, "/bindings/thumbwheel", json!({ "type": "zoom" })).await;
+    h.say(json!({ "cmd": "set-general", "general": { "paused": true } })).await;
+    let state = sim.snapshot(DIRECT).await.unwrap();
+    assert!(state.reporting.values().all(|f| *f == 0) && !state.thumb_diverted, "{:?}", state.reporting);
+    // The rest of what is set in general is still there, and the window still sees what the hand does.
+    assert_eq!(h.shared.config.general().low_battery_percent, 15);
+    h.monitor(true);
+    h.settle().await;
+    h.presses();
+    sim.press(DIRECT, &[BACK]);
+    sim.release_all(DIRECT);
+    assert!(h.input().await.is_empty());
+    assert_eq!(h.presses(), vec![("back".to_string(), true), ("back".to_string(), false)]);
+    h.monitor(false);
+
+    h.say(json!({ "cmd": "set-general", "general": { "paused": false } })).await;
+    assert_eq!(reporting(&sim, BACK).await, 0x01);
+    assert!(sim.snapshot(DIRECT).await.unwrap().thumb_diverted);
 }
 
 #[tokio::test]
@@ -544,26 +592,24 @@ async fn unresponsive_device_is_retried() {
     assert!(h.shared.registry.snapshots().is_empty());
     // It starts answering; the next retry picks it up without any notification.
     sim.send(SimCommand::Online { slot: DIRECT, online: true });
-    let dev = h.device("MX Master 3S").await;
-    assert!(dev.online);
-    assert_eq!(sim.snapshot(DIRECT).await.unwrap().reporting.get(&GESTURE), Some(&0x11));
+    assert!(h.device("MX Master 3S").await.online);
+    assert_eq!(reporting(&sim, GESTURE).await, 0x11);
+}
+
+async fn stop(h: &Harness, id: &str) {
+    let mailbox = h.shared.registry.mailbox(id).unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    mailbox.send(DeviceMsg::Stop(tx)).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), rx).await.unwrap().unwrap();
 }
 
 #[tokio::test]
 async fn stopping_restores_native_behaviour() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.command(
-        &dev.id,
-        json!({ "command": "set-binding", "control": "back", "action": { "type": "builtin", "id": "copy" } }),
-    )
-    .await;
-    h.command(&dev.id, json!({ "command": "set-thumbwheel", "binding": { "type": "scroll", "speed": 1.5 } })).await;
-    let mailbox = h.shared.registry.mailbox(&dev.id).unwrap();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    mailbox.send(DeviceMsg::Stop(tx)).unwrap();
-    tokio::time::timeout(Duration::from_secs(2), rx).await.unwrap().unwrap();
+    let (sim, id) = h.master().await;
+    h.bind(&id, "back", json!({ "type": "builtin", "id": "copy" })).await;
+    h.set(&id, "/bindings/thumbwheel", json!({ "type": "scroll", "speed": 1.5 })).await;
+    stop(&h, &id).await;
     let state = sim.snapshot(DIRECT).await.unwrap();
     assert!(state.reporting.values().all(|f| *f == 0), "{:?}", state.reporting);
     assert!(!state.thumb_diverted);
@@ -572,61 +618,89 @@ async fn stopping_restores_native_behaviour() {
 #[tokio::test]
 async fn resync_undoes_changes_made_by_other_programs() {
     let h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
-    h.command(
-        &dev.id,
-        json!({ "command": "set-binding", "control": "back", "action": { "type": "builtin", "id": "copy" } }),
-    )
-    .await;
-    let diverted = |s: &hidpp::sim::SimSnapshot| s.reporting.get(&0x0053).is_some_and(|f| f & 0x01 != 0);
-    assert!(diverted(&sim.snapshot(DIRECT).await.unwrap()));
+    let (sim, id) = h.master().await;
+    h.bind(&id, "back", json!({ "type": "builtin", "id": "copy" })).await;
+    assert_eq!(reporting(&sim, BACK).await, 0x01);
     sim.send(SimCommand::Reset { slot: DIRECT });
     h.settle().await;
-    assert!(!diverted(&sim.snapshot(DIRECT).await.unwrap()));
-    h.shared.registry.mailbox(&dev.id).unwrap().send(DeviceMsg::Resync).unwrap();
+    assert_eq!(reporting(&sim, BACK).await, 0);
+    h.shared.tell_all(|| DeviceMsg::Resync);
     h.settle().await;
-    assert!(diverted(&sim.snapshot(DIRECT).await.unwrap()));
+    assert_eq!(reporting(&sim, BACK).await, 0x01);
 }
 
 #[tokio::test]
 async fn thumbwheel_lights_up_while_monitoring() {
     let mut h = Harness::new();
-    let sim = h.sim(Topology::Direct(DeviceSpec::mx_master_3s()));
-    let dev = h.device("MX Master 3S").await;
+    let (sim, _) = h.master().await;
     assert!(!sim.snapshot(DIRECT).await.unwrap().thumb_diverted);
-    let mailbox = h.shared.registry.mailbox(&dev.id).unwrap();
-    h.shared.monitoring.store(true, std::sync::atomic::Ordering::Relaxed);
-    mailbox.send(DeviceMsg::Monitor(true)).unwrap();
+    h.monitor(true);
     h.settle().await;
     // Diverted so turns can be seen, while still scrolling at native speed.
     assert!(sim.snapshot(DIRECT).await.unwrap().thumb_diverted);
-    let lights = |h: &mut Harness| {
-        let mut out = Vec::new();
-        while let Ok(ev) = h.events.try_recv() {
-            if let DaemonEvent::Button { control, pressed, .. } = ev {
-                out.push((control, pressed));
-            }
-        }
-        out
-    };
-    lights(&mut h);
+    h.presses();
     sim.send(SimCommand::Thumbwheel { slot: DIRECT, rotation: -10, status: 1, flags: 0 });
     sim.send(SimCommand::Thumbwheel { slot: DIRECT, rotation: 0, status: 3, flags: 0 });
-    let input = h.input().await;
-    let horizontal: i32 = input.iter().map(|r| if let Recorded::Scroll(_, x) = r { *x } else { 0 }).sum();
-    assert_eq!(horizontal, 180, "{input:?}");
+    assert_eq!(scrolled(&h.input().await), (0, 180));
     let on_off = vec![("thumbwheel".to_string(), true), ("thumbwheel".to_string(), false)];
-    assert_eq!(lights(&mut h), on_off);
+    assert_eq!(h.presses(), on_off);
 
     // Without a stop report the light goes out by itself.
     sim.send(SimCommand::Thumbwheel { slot: DIRECT, rotation: -10, status: 2, flags: 0 });
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(lights(&mut h), on_off);
+    assert_eq!(h.presses(), on_off);
 
     // Not watched any more: the wheel is native again.
-    h.shared.monitoring.store(false, std::sync::atomic::Ordering::Relaxed);
-    mailbox.send(DeviceMsg::Monitor(false)).unwrap();
+    h.monitor(false);
     h.settle().await;
     assert!(!sim.snapshot(DIRECT).await.unwrap().thumb_diverted);
+}
+
+#[tokio::test]
+async fn a_mouse_is_reset_and_forgotten() {
+    let h = Harness::new();
+    let (sim, id) = h.master().await;
+    h.set(&id, "/title", json!("Desk")).await;
+    h.set(&id, "/settings/dpi", json!(3200)).await;
+    h.bind(&id, "back", keys(&["KEY_F1"])).await;
+    h.bind(&id, "gesture", Value::Null).await;
+    h.say(json!({ "cmd": "reset-device", "device": id })).await;
+    let config = h.shared.config.device(&id);
+    assert_eq!((config.title.as_deref(), config.settings.dpi), (Some("Desk"), None));
+    assert_eq!(config.bindings.buttons.keys().collect::<Vec<_>>(), ["gesture"]);
+    assert_eq!((reporting(&sim, BACK).await, reporting(&sim, GESTURE).await), (0, 0x11));
+    assert_eq!(sim.snapshot(DIRECT).await.unwrap().dpi, 1000);
+
+    // Only one that isn't connected can be forgotten, and what the window still says about it then doesn't count.
+    let forget = json!({ "cmd": "forget-device", "device": id });
+    assert!(!h.ask(forget.clone()).await.ok);
+    stop(&h, &id).await;
+    h.settle().await;
+    let state = h.ask(json!({ "cmd": "state" })).await.state.unwrap();
+    assert!(!state.devices[0].online && state.config.devices.contains_key(&id));
+    h.say(forget).await;
+    let state = h.ask(json!({ "cmd": "state" })).await.state.unwrap();
+    assert!(state.devices.is_empty() && state.config.devices.is_empty());
+    let late = json!({ "cmd": "set-device-config", "device": id, "deviceConfig": { "title": "Ghost" } });
+    assert!(!h.ask(late).await.ok && !h.shared.config.has_device(&id));
+}
+
+#[tokio::test]
+async fn settings_are_brought_in_whole() {
+    let h = Harness::new();
+    let (sim, id) = h.master().await;
+    h.bind(&id, "forward", keys(&["KEY_F2"])).await;
+    let mut config = h.shared.config.get();
+    let mouse = config.devices.get_mut(&id).unwrap();
+    mouse.settings.dpi = Some(2000);
+    mouse.bindings.buttons.remove("forward");
+    mouse.bindings.buttons.insert("back".into(), crate::actions::Action::builtin("copy"));
+    for text in [serde_json::to_string(&config).unwrap(), toml::to_string_pretty(&config).unwrap()] {
+        h.say(json!({ "cmd": "set-config", "name": text })).await;
+        assert_eq!((reporting(&sim, BACK).await, reporting(&sim, FORWARD).await), (0x01, 0));
+        assert_eq!(sim.snapshot(DIRECT).await.unwrap().dpi, 2000);
+    }
+    let reply = h.ask(json!({ "cmd": "set-config", "name": "not settings" })).await;
+    assert!(!reply.ok && reply.error.is_some());
+    assert_eq!(h.shared.config.device(&id).settings.dpi, Some(2000));
 }

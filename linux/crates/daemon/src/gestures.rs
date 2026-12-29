@@ -74,11 +74,11 @@ impl GestureTracker {
     }
 
     fn threshold(&self) -> f32 {
-        self.set.threshold_mm.clamp(1.0, 50.0)
+        self.set.threshold_mm.clamp(1.0, 50.0) as f32
     }
 
     /// Feeds raw motion in device counts at the given resolution.
-    pub fn motion(&mut self, dx: i16, dy: i16, dpi: u16) -> Vec<GestureEvent> {
+    pub fn motion(&mut self, dx: i32, dy: i32, dpi: u16) -> Vec<GestureEvent> {
         if self.skip_next {
             self.skip_next = false;
             return Vec::new();
@@ -93,7 +93,7 @@ impl GestureTracker {
                     return Vec::new();
                 }
                 // Moving the mouse away from you (negative y) zooms in.
-                let speed = self.set.zoom_speed.clamp(0.1, 10.0);
+                let speed = self.set.zoom_speed.clamp(0.1, 10.0) as f32;
                 vec![GestureEvent::Zoom(2f32.powf(-my / ZOOM_MM_PER_DOUBLING * speed))]
             }
             GestureMode::Directional => {
@@ -105,7 +105,7 @@ impl GestureTracker {
     }
 
     fn pan(&mut self, mx: f32, my: f32) -> Vec<GestureEvent> {
-        let k = PAN_UNITS_PER_MM * self.set.pan_speed.clamp(0.1, 10.0);
+        let k = PAN_UNITS_PER_MM * self.set.pan_speed.clamp(0.1, 10.0) as f32;
         let sign = if self.set.pan_invert { -1.0 } else { 1.0 };
         // Moving the mouse down scrolls down (negative wheel values).
         self.rem_v += -my * k * sign;
@@ -204,8 +204,8 @@ mod tests {
     }
 
     /// Counts at 1000 DPI for a distance in millimetres.
-    fn mm(v: f32) -> i16 {
-        (v / 25.4 * 1000.0).round() as i16
+    fn mm(v: f32) -> i32 {
+        (v / 25.4 * 1000.0).round() as i32
     }
 
     #[test]

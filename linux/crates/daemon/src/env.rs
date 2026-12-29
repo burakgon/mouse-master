@@ -155,9 +155,8 @@ pub fn shell_quote(s: &str) -> String {
     }
 }
 
-/// Finds a desktop entry by id (`org.kde.dolphin` or `org.kde.dolphin.desktop`).
-pub fn find_desktop_file(id: &str) -> Option<PathBuf> {
-    let file = if id.ends_with(".desktop") { id.to_string() } else { format!("{id}.desktop") };
+/// Where desktop files are, the user's own first.
+pub fn application_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(d) = dirs::data_dir() {
         dirs.push(d);
@@ -168,38 +167,29 @@ pub fn find_desktop_file(id: &str) -> Option<PathBuf> {
     if let Some(h) = dirs::home_dir() {
         dirs.push(h.join(".local/share/flatpak/exports/share"));
     }
-    dirs.into_iter().map(|d| d.join("applications").join(&file)).find(|p| p.is_file())
+    dirs.into_iter().map(|d| d.join("applications")).collect()
+}
+
+/// Finds a desktop entry by id (`org.kde.dolphin` or `org.kde.dolphin.desktop`).
+pub fn find_desktop_file(id: &str) -> Option<PathBuf> {
+    let file = if id.ends_with(".desktop") { id.to_string() } else { format!("{id}.desktop") };
+    application_dirs().into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
 }
 
 /// Extracts a runnable command line from a desktop entry's `Exec` key.
 pub fn desktop_exec(path: &std::path::Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut in_entry = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            in_entry = line == "[Desktop Entry]";
-            continue;
-        }
-        if in_entry {
-            if let Some(exec) = line.strip_prefix("Exec=") {
-                // Drop field codes (%f, %U, ...), keep literal percent signs.
-                let mut out = String::with_capacity(exec.len());
-                let mut chars = exec.chars().peekable();
-                while let Some(c) = chars.next() {
-                    if c == '%' {
-                        if chars.next() == Some('%') {
-                            out.push('%');
-                        }
-                    } else {
-                        out.push(c);
-                    }
-                }
-                return Some(out.trim().to_string());
-            }
+    let exec = crate::apps::entry(&std::fs::read_to_string(path).ok()?, "Exec")?;
+    // Drop field codes (%f, %U, ...), keep literal percent signs.
+    let mut out = String::with_capacity(exec.len());
+    let mut chars = exec.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+        } else if chars.next() == Some('%') {
+            out.push('%');
         }
     }
-    None
+    Some(out.trim().to_string())
 }
 
 /// Opens a URL, path or application id.

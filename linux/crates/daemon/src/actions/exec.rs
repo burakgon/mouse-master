@@ -1,6 +1,6 @@
 //! Executes actions that are not tied to a device: key presses, scrolling,
 //! desktop operations, commands. Device operations (DPI, SmartShift, host
-//! switching) are handed back to the device that triggered the action.
+//! switching) are sent to the device that triggered the action.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ use tracing::{debug, info, warn};
 use super::catalog::{self, DesktopOp, DeviceOp, Impl};
 use super::keys::parse_combo;
 use super::{Action, MacroStep};
+use crate::devices::{DeviceMsg, Mailbox};
 use crate::env::{self, Desktop};
 use crate::hyprland;
 use crate::input::SharedInput;
@@ -25,6 +26,16 @@ pub enum DeviceRequest {
     /// Temporary DPI while a control is held; `None` restores the normal DPI.
     ShiftDpi(Option<u16>),
     SwitchHost(u8),
+}
+
+/// Asks the device that the action came from; without one there is nobody to ask.
+fn ask(from: Option<&Mailbox>, request: DeviceRequest) {
+    match from {
+        Some(mailbox) => {
+            let _ = mailbox.send(DeviceMsg::Do(request));
+        }
+        None => debug!("{request:?}: no device"),
+    }
 }
 
 #[derive(Clone)]
@@ -105,108 +116,92 @@ impl Executor {
         }
     }
 
-    /// The control was pressed.
-    pub fn press(&self, action: &Action) -> Option<DeviceRequest> {
+    /// The control was pressed. `from`: the device it belongs to.
+    pub fn press(&self, action: &Action, from: Option<&Mailbox>) {
+        if let Some(button) = action.mouse_button() {
+            return self.with_input(|i| i.set_key(button.code(), true));
+        }
         match action {
-            Action::Keys { keys } => {
-                match parse_combo(keys) {
-                    Ok(keys) => self.with_input(|i| i.press(&keys)),
-                    Err(e) => warn!("{e}"),
-                }
-                None
-            }
-            Action::Mouse { button } => {
-                self.with_input(|i| i.set_key(button.code(), true));
-                None
-            }
-            Action::ShiftDpi { dpi } => Some(DeviceRequest::ShiftDpi(Some(*dpi))),
-            Action::Default | Action::None | Action::Gestures(_) => None,
-            other => self.run(other),
+            Action::Keys { keys, .. } => match parse_combo(keys) {
+                Ok(keys) => self.with_input(|i| i.press(&keys)),
+                Err(e) => warn!("{e}"),
+            },
+            Action::ShiftDpi { dpi } => ask(from, DeviceRequest::ShiftDpi(Some(*dpi))),
+            Action::Default | Action::None | Action::Gestures(_) => {}
+            other => self.run(other, from),
         }
     }
 
     /// The control was released.
-    pub fn release(&self, action: &Action) -> Option<DeviceRequest> {
+    pub fn release(&self, action: &Action, from: Option<&Mailbox>) {
+        if let Some(button) = action.mouse_button() {
+            return self.with_input(|i| i.set_key(button.code(), false));
+        }
         match action {
-            Action::Keys { keys } => {
+            Action::Keys { keys, .. } => {
                 if let Ok(keys) = parse_combo(keys) {
                     self.with_input(|i| i.release(&keys));
                 }
-                None
             }
-            Action::Mouse { button } => {
-                self.with_input(|i| i.set_key(button.code(), false));
-                None
-            }
-            Action::ShiftDpi { .. } => Some(DeviceRequest::ShiftDpi(None)),
-            _ => None,
+            Action::ShiftDpi { .. } => ask(from, DeviceRequest::ShiftDpi(None)),
+            _ => {}
         }
     }
 
     /// Runs an action once (gesture directions, wheel steps, tests).
-    pub fn run(&self, action: &Action) -> Option<DeviceRequest> {
+    pub fn run(&self, action: &Action, from: Option<&Mailbox>) {
         match action {
-            Action::Default | Action::None | Action::Gestures(_) => None,
-            Action::Builtin { id } => self.run_builtin(id),
-            Action::Keys { keys } => {
-                match parse_combo(keys) {
-                    Ok(keys) => self.with_input(|i| i.tap(&keys)),
-                    Err(e) => warn!("{e}"),
-                }
-                None
-            }
-            Action::Mouse { button } => {
-                self.with_input(|i| i.click(button.code()));
-                None
-            }
+            Action::Default | Action::None | Action::Gestures(_) => {}
+            Action::Builtin { id } => self.run_builtin(id, from),
+            Action::Keys { keys, .. } => match parse_combo(keys) {
+                Ok(keys) => self.with_input(|i| i.tap(&keys)),
+                Err(e) => warn!("{e}"),
+            },
+            Action::Mouse { button } => self.with_input(|i| i.click(button.code())),
             Action::Command { command } => {
                 let (conn, desktop, command) = (self.conn.clone(), self.desktop(), command.clone());
                 tokio::spawn(async move { env::spawn_shell(conn.as_ref(), desktop, &command).await });
-                None
             }
             Action::Open { target } => {
                 let (conn, desktop, target) = (self.conn.clone(), self.desktop(), target.clone());
                 tokio::spawn(async move { env::open(conn.as_ref(), desktop, &target).await });
-                None
             }
-            Action::SetDpi { dpi } | Action::ShiftDpi { dpi } => Some(DeviceRequest::SetDpi(*dpi)),
-            Action::SwitchHost { host } => Some(DeviceRequest::SwitchHost(*host)),
+            Action::Text { .. } | Action::Shortcut { .. } => info!("{action:?} does not work on Linux"),
+            Action::SetDpi { dpi } | Action::ShiftDpi { dpi } => ask(from, DeviceRequest::SetDpi(*dpi)),
+            Action::SwitchHost { host } => ask(from, DeviceRequest::SwitchHost(*host)),
             Action::Macro { steps } => {
-                let this = self.clone();
-                let steps = steps.clone();
-                tokio::spawn(async move { this.run_macro(&steps).await });
-                None
+                let (this, steps, from) = (self.clone(), steps.clone(), from.cloned());
+                tokio::spawn(async move { this.run_macro(&steps, from.as_ref()).await });
             }
         }
     }
 
-    async fn run_macro(&self, steps: &[MacroStep]) {
+    async fn run_macro(&self, steps: &[MacroStep], from: Option<&Mailbox>) {
         for step in steps {
             match step {
-                MacroStep::Keys { keys } => match parse_combo(keys) {
+                MacroStep::Keys { keys, .. } => match parse_combo(keys) {
                     Ok(keys) => self.with_input(|i| i.tap(&keys)),
                     Err(e) => warn!("macro: {e}"),
                 },
-                MacroStep::Builtin { id } => {
-                    if self.run_builtin(id).is_some() {
-                        debug!("macro: device action {id} ignored");
-                    }
-                }
+                MacroStep::Builtin { id } => self.run_builtin(id, from),
                 MacroStep::Click { button } => self.with_input(|i| i.click(button.code())),
                 MacroStep::Delay { ms } => tokio::time::sleep(Duration::from_millis((*ms).min(60_000) as u64)).await,
                 MacroStep::Command { command } => env::spawn_shell(self.conn.as_ref(), self.desktop(), command).await,
+                MacroStep::Open { target } => env::open(self.conn.as_ref(), self.desktop(), target).await,
+                MacroStep::Text { .. } | MacroStep::Shortcut { .. } => info!("macro: {step:?} does not work on Linux"),
+                MacroStep::SwitchHost { host } => ask(from, DeviceRequest::SwitchHost(*host)),
             }
             // A small gap so applications see distinct events.
             tokio::time::sleep(Duration::from_millis(8)).await;
         }
     }
 
-    pub fn run_builtin(&self, id: &str) -> Option<DeviceRequest> {
-        let Some(builtin) = catalog::find(id) else {
-            warn!("unknown built-in action {id:?}");
-            return None;
+    pub fn run_builtin(&self, id: &str, from: Option<&Mailbox>) {
+        let Some(imp) = catalog::find(id) else {
+            warn!("{id:?} does not work on Linux");
+            return;
         };
-        match builtin.imp {
+        match imp {
             Impl::Keys(keys) => self.with_input(|i| i.tap(keys)),
             Impl::Click(b) => self.with_input(|i| i.click(b.code())),
             Impl::DoubleClick => self.with_input(|i| {
@@ -215,7 +210,7 @@ impl Executor {
             }),
             Impl::Scroll { vertical, horizontal } => self.with_input(|i| i.scroll(vertical, horizontal)),
             Impl::ZoomWheel(amount) => self.with_input(|i| i.zoom(amount)),
-            Impl::Device(op) => return Some(DeviceRequest::Op(op)),
+            Impl::Device(op) => ask(from, DeviceRequest::Op(op)),
             Impl::Desktop(op) => {
                 let this = self.clone();
                 tokio::spawn(async move { this.desktop_op(op).await });
@@ -229,7 +224,6 @@ impl Executor {
                 tokio::spawn(async move { env::spawn_shell(conn.as_ref(), desktop, command).await });
             }
         }
-        None
     }
 
     async fn kde_shortcut(&self, component: &str, name: &str) {
@@ -316,7 +310,7 @@ impl Executor {
                 let (component, name) = match op {
                     Overview => ("kwin", "Overview"),
                     ShowDesktop => ("kwin", "Show Desktop"),
-                    PresentWindows => ("kwin", "Expose"),
+                    PresentApp => ("kwin", "ExposeClass"),
                     PresentAllWindows => ("kwin", "ExposeAll"),
                     DesktopGrid => ("kwin", "Grid View"),
                     WorkspaceLeft => ("kwin", "Switch One Desktop to the Left"),
@@ -398,6 +392,7 @@ impl Executor {
             Desktop::Other => match op {
                 LockScreen => self.shell("loginctl lock-session").await,
                 CloseWindow => self.keys(&[K::KEY_LEFTALT, K::KEY_F4]),
+                FullscreenWindow => self.keys(&[K::KEY_F11]),
                 _ => {}
             },
         }

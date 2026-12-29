@@ -1,7 +1,7 @@
 //! SmartShift: the electromagnetic ratchet of MX scroll wheels.
 //! Feature 0x2110 (SmartShift) and 0x2111 (SmartShift enhanced, adds tunable torque).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::device::Device;
 use crate::error::{Error, Result};
@@ -10,7 +10,7 @@ use crate::features::id;
 /// Auto disengage value meaning "never switch to free spin automatically".
 pub const ALWAYS_RATCHET: u8 = 0xFF;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WheelMode {
     FreeSpin,

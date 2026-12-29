@@ -52,10 +52,6 @@ impl ThumbwheelTracker {
         self
     }
 
-    pub fn binding(&self) -> &ThumbwheelBinding {
-        &self.binding
-    }
-
     pub fn event(&mut self, ev: &Event) -> Vec<ThumbOutput> {
         let mut out = Vec::new();
         if ev.single_tap {
@@ -76,11 +72,11 @@ impl ThumbwheelTracker {
         let sign = if self.invert { -1.0 } else { 1.0 };
         let units = ev.rotation as f32 * self.direction * sign;
         match &self.binding {
-            ThumbwheelBinding::Default => {}
+            ThumbwheelBinding::Native => {}
             ThumbwheelBinding::Scroll { speed } => {
                 // Match native scrolling: one native notch is one wheel unit.
                 let per_unit = self.native_resolution * WHEEL_UNIT as f32 / self.diverted_resolution;
-                self.remainder += units * per_unit * speed.clamp(0.1, 10.0);
+                self.remainder += units * per_unit * speed.clamp(0.1, 10.0) as f32;
                 let whole = self.remainder.trunc() as i32;
                 self.remainder -= whole as f32;
                 if whole != 0 {
@@ -89,10 +85,11 @@ impl ThumbwheelTracker {
             }
             ThumbwheelBinding::Zoom { speed } => {
                 let turns = units / self.diverted_resolution;
-                out.push(ThumbOutput::Zoom(2f32.powf(turns * ZOOM_DOUBLINGS_PER_TURN * speed.clamp(0.1, 10.0))));
+                let speed = speed.clamp(0.1, 10.0) as f32;
+                out.push(ThumbOutput::Zoom(2f32.powf(turns * ZOOM_DOUBLINGS_PER_TURN * speed)));
             }
             ThumbwheelBinding::Actions { step_degrees, .. } => {
-                let step = (step_degrees.clamp(3.0, 180.0) / 360.0 * self.diverted_resolution).max(1.0);
+                let step = (step_degrees.clamp(3.0, 180.0) as f32 / 360.0 * self.diverted_resolution).max(1.0);
                 self.acc += units;
                 while self.acc.abs() >= step {
                     let dir = if self.acc > 0.0 { Direction::Right } else { Direction::Left };
@@ -183,7 +180,7 @@ mod tests {
 
     #[test]
     fn tap() {
-        let mut t = ThumbwheelTracker::new(ThumbwheelBinding::Default, &info());
+        let mut t = ThumbwheelTracker::new(ThumbwheelBinding::Native, &info());
         let mut e = ev(0, RotationStatus::Inactive);
         e.single_tap = true;
         assert_eq!(t.event(&e), vec![ThumbOutput::Tap]);
