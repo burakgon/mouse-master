@@ -1,0 +1,421 @@
+{
+  "agentVersion": "2.0.0",
+  "os": "mac",
+  "devices": [
+    {
+      "id": "b042-4A1C22E0",
+      "name": "MX Master 4",
+      "maker": "Logitech",
+      "kind": "mouse",
+      "plain": false,
+      "online": true,
+      "busy": false,
+      "connection": {
+        "transport": "bluetooth"
+      },
+      "battery": {
+        "percent": 82,
+        "charging": false,
+        "full": false
+      },
+      "firmware": [
+        {
+          "kind": 0,
+          "name": "RBM",
+          "version": "24.00.B0007"
+        }
+      ],
+      "capabilities": {
+        "dpi": {
+          "min": 200,
+          "max": 8000,
+          "step": 50,
+          "defaultValue": 1000
+        },
+        "smartShift": true,
+        "smartShiftTorque": true,
+        "smartShiftDefaultThreshold": 10,
+        "smoothScroll": true,
+        "scrollSpeed": true,
+        "scrollAcceleration": true,
+        "scrollDirection": true,
+        "thumbwheel": true,
+        "thumbwheelTap": true,
+        "thumbwheelTouch": true,
+        "hosts": 3,
+        "hostNamesWritable": true,
+        "haptics": true,
+        "waveforms": [
+          "sharp",
+          "damp",
+          "bump",
+          "cushion",
+          "subtle",
+          "whisper",
+          "happy",
+          "angry",
+          "done",
+          "square",
+          "wave",
+          "firework",
+          "mad",
+          "knock",
+          "jingle",
+          "ringing"
+        ],
+        "gestures": true,
+        "battery": true
+      },
+      "state": {
+        "dpi": 1000,
+        "wheelMode": "ratchet",
+        "smartShiftThreshold": 10,
+        "smartShiftTorque": 60,
+        "smoothScrolling": true,
+        "haptics": true,
+        "hapticsLevel": 60,
+        "currentHost": 0,
+        "hosts": [
+          {
+            "index": 0,
+            "paired": true,
+            "name": "Desk",
+            "current": true
+          },
+          {
+            "index": 1,
+            "paired": true,
+            "name": "Studio",
+            "current": false
+          },
+          {
+            "index": 2,
+            "paired": false,
+            "name": "",
+            "current": false
+          }
+        ]
+      },
+      "controls": [
+        {
+          "key": "right",
+          "name": "Right button",
+          "role": "right",
+          "gestures": true
+        },
+        {
+          "key": "middle",
+          "name": "Middle button",
+          "role": "middle",
+          "gestures": true
+        },
+        {
+          "key": "back",
+          "name": "Back button",
+          "role": "back",
+          "gestures": true
+        },
+        {
+          "key": "forward",
+          "name": "Forward button",
+          "role": "forward",
+          "gestures": true
+        },
+        {
+          "key": "gesture",
+          "name": "Gesture button",
+          "role": "gesture",
+          "gestures": true
+        },
+        {
+          "key": "mode-shift",
+          "name": "Mode shift button",
+          "role": "mode-shift",
+          "gestures": true
+        },
+        {
+          "key": "haptic-panel",
+          "name": "Haptic sense panel",
+          "role": "haptic-panel",
+          "gestures": true
+        }
+      ],
+      "activeProfile": null,
+      "error": null
+    },
+    {
+      "id": "plain-1bcf-0053",
+      "name": "USB Optical Mouse",
+      "maker": "Trust",
+      "kind": "mouse",
+      "plain": true,
+      "online": true,
+      "busy": false,
+      "connection": {
+        "transport": "usb"
+      },
+      "battery": null,
+      "firmware": [],
+      "capabilities": {
+        "pointerSpeed": true,
+        "smoothScroll": true,
+        "scrollSpeed": true,
+        "scrollAcceleration": true,
+        "scrollDirection": true,
+        "gestures": true
+      },
+      "state": {
+        "hosts": []
+      },
+      "controls": [
+        {
+          "key": "right",
+          "name": "Right button",
+          "role": "right",
+          "gestures": true
+        },
+        {
+          "key": "middle",
+          "name": "Middle button",
+          "role": "middle",
+          "gestures": true
+        },
+        {
+          "key": "back",
+          "name": "Back button",
+          "role": "back",
+          "gestures": true
+        },
+        {
+          "key": "forward",
+          "name": "Forward button",
+          "role": "forward",
+          "gestures": true
+        }
+      ],
+      "activeProfile": null,
+      "error": null
+    }
+  ],
+  "config": {
+    "version": 1,
+    "general": {
+      "showMenuBarIcon": true,
+      "showBatteryInMenuBar": false,
+      "osd": true,
+      "notifications": true,
+      "lowBatteryPercent": 15,
+      "appProfiles": true,
+      "paused": false,
+      "checkForUpdates": true,
+      "sounds": true
+    },
+    "devices": {
+      "b042-4A1C22E0": {
+        "name": "MX Master 4",
+        "title": "Desk mouse",
+        "settings": {
+          "dpi": 1000,
+          "dpiPresets": [
+            800,
+            1600,
+            3200
+          ],
+          "slowDpi": 400,
+          "smartShift": true,
+          "smartShiftThreshold": 10,
+          "smoothScroll": true,
+          "scrollDirection": "natural",
+          "scrollSpeed": 1.2,
+          "scrollAcceleration": 1,
+          "haptics": true,
+          "hapticsLevel": 60
+        },
+        "bindings": {
+          "buttons": {
+            "back": {
+              "type": "builtin",
+              "id": "back"
+            },
+            "forward": {
+              "type": "builtin",
+              "id": "forward"
+            },
+            "middle": {
+              "type": "keys",
+              "keyCode": 2,
+              "modifiers": [
+                "shift",
+                "command"
+              ],
+              "display": "⇧⌘D"
+            },
+            "mode-shift": {
+              "type": "shift-dpi",
+              "dpi": 400
+            },
+            "gesture": {
+              "type": "gestures",
+              "mode": "directional",
+              "up": {
+                "type": "builtin",
+                "id": "mission-control"
+              },
+              "down": {
+                "type": "builtin",
+                "id": "app-expose"
+              },
+              "left": {
+                "type": "builtin",
+                "id": "space-left"
+              },
+              "right": {
+                "type": "builtin",
+                "id": "space-right"
+              },
+              "click": {
+                "type": "builtin",
+                "id": "mission-control"
+              },
+              "thresholdMM": 7,
+              "trigger": "move",
+              "repeatVertical": false,
+              "repeatHorizontal": false,
+              "panSpeed": 1,
+              "panInvert": false,
+              "zoomSpeed": 1
+            },
+            "haptic-panel": {
+              "type": "macro",
+              "steps": [
+                {
+                  "step": "builtin",
+                  "id": "copy"
+                },
+                {
+                  "step": "delay",
+                  "ms": 200
+                },
+                {
+                  "step": "builtin",
+                  "id": "new-tab"
+                },
+                {
+                  "step": "builtin",
+                  "id": "paste"
+                },
+                {
+                  "step": "builtin",
+                  "id": "return"
+                }
+              ]
+            }
+          },
+          "thumbwheel": {
+            "type": "scroll",
+            "speed": 1
+          },
+          "thumbwheelTap": {
+            "type": "builtin",
+            "id": "play-pause"
+          }
+        },
+        "profiles": [
+          {
+            "id": "7B0E0B52-3C5C-4F0B-9C55-1F8E4B0A6C11",
+            "name": "Blender",
+            "apps": [
+              "org.blenderfoundation.blender"
+            ],
+            "enabled": true,
+            "bindings": {
+              "buttons": {
+                "back": {
+                  "type": "builtin",
+                  "id": "undo"
+                },
+                "forward": {
+                  "type": "builtin",
+                  "id": "redo"
+                }
+              },
+              "thumbwheel": {
+                "type": "zoom",
+                "speed": 1
+              }
+            },
+            "dpi": 600
+          }
+        ]
+      },
+      "plain-1bcf-0053": {
+        "name": "USB Optical Mouse",
+        "settings": {
+          "dpiPresets": [],
+          "pointerSpeed": 1.2
+        },
+        "bindings": {
+          "buttons": {
+            "right": {
+              "type": "gestures",
+              "mode": "directional",
+              "up": {
+                "type": "builtin",
+                "id": "new-tab"
+              },
+              "down": {
+                "type": "builtin",
+                "id": "close-tab"
+              },
+              "left": {
+                "type": "builtin",
+                "id": "previous-tab"
+              },
+              "right": {
+                "type": "builtin",
+                "id": "next-tab"
+              },
+              "click": {
+                "type": "builtin",
+                "id": "right-click"
+              },
+              "thresholdMM": 7,
+              "trigger": "move",
+              "repeatVertical": false,
+              "repeatHorizontal": false,
+              "panSpeed": 1,
+              "panInvert": false,
+              "zoomSpeed": 1
+            }
+          }
+        },
+        "profiles": []
+      }
+    }
+  },
+  "permissions": {
+    "hear": true,
+    "press": true,
+    "accessibility": true,
+    "inputMonitoringNeeded": false,
+    "inputMonitoring": false
+  },
+  "activeApp": {
+    "bundleID": "com.apple.Safari",
+    "name": "Safari"
+  },
+  "conflicts": [],
+  "systemNaturalScrolling": true,
+  "update": {
+    "phase": "idle",
+    "available": false,
+    "latestVersion": "2.0.0",
+    "notes": null,
+    "pageURL": "https://github.com/burakgon/mouse-master/releases/tag/v2.0.0",
+    "progress": 0,
+    "error": null,
+    "checkedAt": 1798570000000
+  },
+  "news": null,
+  "start": true
+}
