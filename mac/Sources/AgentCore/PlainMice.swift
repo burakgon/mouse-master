@@ -44,11 +44,15 @@ final class PlainMouse: Mouse {
 
     func close() {
         performer.scroller.stop()
-        guard var s = snapshot else { return }
-        s.online = false
-        snapshot = s
-        agent.memory.update { $0.mice[key] = s }
-        agent.wentAway(s)
+        remember()
+        snapshot?.online = false
+        snapshot.map(agent.wentAway)
+    }
+
+    /// It is still known when it isn't here.
+    func remember() {
+        guard let snapshot else { return }
+        agent.memory.update { $0.mice[key] = snapshot }
     }
 
     func adapt(force: Bool) {
@@ -59,7 +63,7 @@ final class PlainMouse: Mouse {
         // Its events come as the system has turned them.
         performer.turned = natural != agent.systemNatural
         performer.glide(unitsPerNotch: act && glides ? 1 : nil, settings)
-        agent.plain.speed(of: self, act ? settings.effectivePointerSpeed : 1)
+        agent.plain.speed(of: self, act ? settings.effectivePointerSpeed : 1, force: force)
         publish()
         agent.tapChanged()
     }
@@ -204,13 +208,14 @@ final class PlainMice {
                 if let had = all[facts.mark]?.facts, facts.buttons > had.buttons { all[facts.mark]?.facts = facts }
             }
         }
-        var taken: Set<String> = [], still: [PlainMouse] = []
+        var taken: Set<String> = [], still: [PlainMouse] = [], grown: [PlainMouse] = []
         for (mark, mouse) in all.sorted(by: { $0.key < $1.key }) {
             // A second one of the same kind needs a name of its own.
             let key = taken.contains(mouse.facts.id) ? "\(mouse.facts.id)-\(mark)" : mouse.facts.id
             guard taken.insert(key).inserted else { continue }
             for part in mouse.parts { owners[part] = key }
             if let had = mice.first(where: { $0.key == key && $0.facts == mouse.facts }) {
+                if had.parts != mouse.parts { grown.append(had) }
                 had.parts = mouse.parts
                 still.append(had)
             } else {
@@ -224,18 +229,26 @@ final class PlainMice {
             Log.info("\(m.facts.title) has gone")
             m.close()
         }
-        for m in new { m.adapt(force: true) }
+        for m in new + grown {
+            m.adapt(force: true)
+            m.remember()
+        }
         agent.tapChanged()
     }
 
     // MARK: How fast the pointer goes
 
-    func speed(of mouse: Mouse, _ speed: Double) {
+    func speed(of mouse: Mouse, _ speed: Double, force: Bool) {
         guard let id = mouse.id else { return }
-        speeds.set(speed, for: Set(owners.filter { $0.value == id }.keys))
+        speeds.set(speed, for: Set(owners.filter { $0.value == id }.keys), force: force)
     }
 
-    func restoreSpeeds() { speeds.restore() }
+    // MARK: Quitting
+
+    func stop() {
+        speeds.restore()
+        for m in mice { m.remember() }
+    }
 }
 
 private extension PointerFacts {
@@ -269,8 +282,13 @@ private final class PointerSpeeds {
         ?? IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
     /// What was written down for a service before: nothing, for most of them.
     private var before: [UInt64: (service: IOHIDServiceClient, own: Int?)] = [:]
+    /// How fast the devices are.
+    private var now: [UInt64: Double] = [:]
 
-    func set(_ speed: Double, for devices: Set<UInt64>, isSecondTry: Bool = false) {
+    func set(_ speed: Double, for devices: Set<UInt64>, force: Bool, isSecondTry: Bool = false) {
+        // Going through all services takes a moment, and hardly ever is there something to do.
+        guard devices.contains(where: { now[$0, default: 1] != speed }) || (force && speed != 1) else { return }
+        for device in devices { now[device] = speed }
         var missing = devices
         for service in IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] ?? [] {
             guard let id = (IOHIDServiceClientGetRegistryID(service) as? NSNumber)?.uint64Value,
@@ -286,13 +304,17 @@ private final class PointerSpeeds {
         guard !missing.isEmpty, !isSecondTry, speed != 1 else { return }
         // It has only just been connected.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            MainActor.assumeIsolated { self?.set(speed, for: devices, isSecondTry: true) }
+            MainActor.assumeIsolated {
+                guard let self, missing.allSatisfy({ self.now[$0] == speed }) else { return }
+                self.set(speed, for: missing, force: true, isSecondTry: true)
+            }
         }
     }
 
     func restore() {
         for (service, own) in before.values { write(own ?? PointerResolution.usual, to: service) }
         before = [:]
+        now = [:]
     }
 
     private func write(_ value: Int, to service: IOHIDServiceClient) {

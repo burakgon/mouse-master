@@ -168,16 +168,8 @@ final class Agent: Answering {
     /// A mouse has something new to say about itself.
     func changed(_ mouse: Mouse) {
         if let id = mouse.id { offline.removeValue(forKey: id) }
-        // Which plain mice there are depends on which others are on.
-        if let c = mouse as? DeviceController, c.isOnline != known.contains(ObjectIdentifier(c)) {
-            if c.isOnline { known.insert(ObjectIdentifier(c)) } else { known.remove(ObjectIdentifier(c)) }
-            plain.refresh()
-        }
         setNeedsPublish()
     }
-
-    /// The controllers that were on when `plain` last looked.
-    private var known: Set<ObjectIdentifier> = []
 
     func wentAway(_ s: DeviceSnapshot) {
         offline[s.id] = s
@@ -509,7 +501,7 @@ final class Agent: Answering {
         cache.saveNow()
         server.stop()
         setTap()
-        plain.restoreSpeeds()
+        plain.stop()
         let all = mice
         Task {
             await withTaskGroup(of: Void.self) { group in

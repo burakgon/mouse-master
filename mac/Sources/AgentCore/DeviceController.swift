@@ -207,6 +207,7 @@ final class DeviceController: Mouse {
                 thumbApplied = nil
                 appliedSettings = nil
                 snapshot?.online = true
+                agent.plain.refresh()
                 Task {
                     await self.reconcile(force: true)
                     await self.refreshDynamicState()
@@ -219,6 +220,7 @@ final class DeviceController: Mouse {
             releaseAllHeld()
             performer.scroller.stop()
             snapshot?.online = false
+            agent.plain.refresh()
             agent.changed(self)
         }
     }
@@ -244,7 +246,9 @@ final class DeviceController: Mouse {
                     s.busy = false
                     snapshot = s
                 } else {
+                    // Then it is one like any other.
                     isMute = true
+                    agent.plain.refresh()
                 }
                 agent.changed(self)
                 return
@@ -287,6 +291,7 @@ final class DeviceController: Mouse {
         ready = true
         reachable = true
         snapshot = makeSnapshot(busy: true)
+        agent.plain.refresh()
         agent.changed(self)
 
         await reconcile(force: true)
@@ -619,7 +624,7 @@ final class DeviceController: Mouse {
             hw.thumbwheelDiverted = divert
         }
 
-        if info.dpiRange == nil { agent.plain.speed(of: self, act ? settings.effectivePointerSpeed : 1) }
+        if info.dpiRange == nil { agent.plain.speed(of: self, act ? settings.effectivePointerSpeed : 1, force: force) }
 
         let smooth = act && glides
         hw.smoothScrolling = smooth
