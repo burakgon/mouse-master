@@ -57,4 +57,7 @@ else
 fi
 
 pack "$ZIP"
+# macOS remembers every copy it has seen, and could open this one instead of the installed one.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP" || true
+rm -rf "$APP"
 echo "==> $ZIP ($(du -h "$ZIP" | cut -f1))"
