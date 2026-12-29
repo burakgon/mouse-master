@@ -70,10 +70,11 @@ Match the code around yours, keep each commit about one thing, and say in it why
 
 ## Releasing
 
-Write what is new into `CHANGELOG.md` under the new version, put the version into `VERSION`, commit, and:
+Write what is new into `CHANGELOG.md` under the new version, put the version into `VERSION`, and open a pull request. When it has been through:
 
 ```sh
-scripts/release.sh
+scripts/release.sh --dry     # everything but publishing: try what is in build/release
+scripts/release.sh           # publishes exactly that
 ```
 
-GitHub tests the commit and makes the file for Linux from it, while the Mac in front of you builds, signs and notarizes its app. When both are there they are published together, and every installed copy finds them within a few hours. It needs the Developer ID certificate and the key for Linux, so only we can do it.
+Nothing is made twice and nothing is waited for twice. The file for Linux is the one that GitHub has made from this commit, and opened on four systems. The Mac in front of you builds, signs and notarizes its app in about half a minute. Both appear together, and every installed copy finds them within a few hours. It needs the Developer ID certificate and the key for Linux, so only we can do it.
