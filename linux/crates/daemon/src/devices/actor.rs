@@ -1,7 +1,7 @@
 //! One task per device: owns the HID++ device, applies the configuration,
 //! turns events into actions and answers commands from clients.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,9 @@ use hidpp::{Channel, Device, Params, Report};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
+use super::ear::{self, Ears, Heard, Own, Plan};
 use super::hand::{self, Hand};
+use super::mice::{MouseNode, Spot};
 use super::snapshot::*;
 use super::{Command, DaemonEvent, DeviceMsg, Mailbox, Outcome, Shared};
 use crate::actions::catalog::DeviceOp;
@@ -41,6 +43,18 @@ pub fn spawn(shared: Arc<Shared>, channel: Channel, index: u8, connection: Conne
     tx
 }
 
+/// As long as it is there, the event nodes of the mouse belong to its actor.
+struct Claimed {
+    shared: Arc<Shared>,
+    spot: Spot,
+}
+
+impl Drop for Claimed {
+    fn drop(&mut self) {
+        self.shared.claims.leave(&self.spot);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct Diversion {
     divert: bool,
@@ -53,6 +67,7 @@ struct Actor {
     index: u8,
     mailbox: Mailbox,
     connection: Connection,
+    claim: Claimed,
     dev: Option<Device>,
     snap: Option<DeviceSnapshot>,
 
@@ -68,6 +83,8 @@ struct Actor {
     profile_dpi: Option<u16>,
 
     hand: Hand,
+    /// What HID++ doesn't hand over is heard through the event nodes: the right button, and the speed of the wheel.
+    ears: Ears,
     /// Diverted controls that are down.
     pressed: Vec<u16>,
     thumb: Option<ThumbwheelTracker>,
@@ -87,8 +104,12 @@ struct Actor {
 impl Actor {
     fn new(shared: Arc<Shared>, channel: Channel, index: u8, connection: Connection, mailbox: Mailbox) -> Actor {
         let app = shared.active_app.borrow().clone();
+        let spot = Spot::new(channel.info(), index);
+        shared.claims.ask(spot.clone());
         Actor {
             hand: Hand::new(shared.clone(), mailbox.clone()),
+            ears: Ears::new(mailbox.clone()),
+            claim: Claimed { shared: shared.clone(), spot },
             shared,
             channel,
             index,
@@ -146,6 +167,10 @@ impl Actor {
                         debug!("{} is not answering: {e}", self.label());
                         online = false;
                         attempt += 1;
+                        // Until it does, it is a mouse like any other. Those behind a receiver may be asleep.
+                        if attempt == 4 && self.index == hidpp::DEVICE_INDEX_SELF {
+                            self.shared.claims.leave(&self.claim.spot);
+                        }
                     }
                     Err(e) => {
                         debug!("ignoring {}: {e}", self.label());
@@ -209,6 +234,9 @@ impl Actor {
                     Some(DeviceMsg::Report(report)) => self.on_report(report).await,
                     Some(DeviceMsg::Online(online)) => self.on_online(online).await,
                     Some(DeviceMsg::Configure) => self.configure().await,
+                    Some(DeviceMsg::Nodes(nodes)) => self.listen(nodes),
+                    Some(DeviceMsg::Heard(heard)) => self.on_heard(heard).await,
+                    Some(DeviceMsg::Battery(_)) => {}
                     Some(DeviceMsg::Do(request)) => self.device_request(request).await,
                     Some(DeviceMsg::Command(cmd, reply)) => {
                         let _ = reply.send(self.on_command(cmd).await);
@@ -279,7 +307,7 @@ impl Actor {
         let kernel_managed = kernel_managed_controls(node.bus, node.product_id);
         self.controls.retain(|c| !kernel_managed.contains(&c.cid));
         self.diverted = Self::read_diversions(&dev, &self.controls).await;
-        let controls: Vec<Control> = self
+        let mut controls: Vec<Control> = self
             .controls
             .iter()
             .filter(|c| c.is_divertable() && !c.is_virtual() && Role::of(c.cid) != Role::Left)
@@ -366,6 +394,15 @@ impl Actor {
             }
         }
         let battery = battery::read(&dev).await.ok().map(Charge::from);
+        // What its event nodes had to add the last time, until they are heard again.
+        if let Some(before) = self.shared.registry.snapshot(&id) {
+            let added = |c: &&Control| ear::code(&c.key).is_some() && !controls.iter().any(|known| known.key == c.key);
+            let added: Vec<Control> = before.controls.iter().filter(added).cloned().collect();
+            controls.extend(added);
+            caps.scroll_speed = before.capabilities.scroll_speed;
+            caps.pointer_speed = before.capabilities.pointer_speed && caps.dpi.is_none();
+            caps.invert_scroll |= before.capabilities.invert_scroll;
+        }
 
         let snap = DeviceSnapshot {
             id: id.clone(),
@@ -395,7 +432,10 @@ impl Actor {
         self.hand.device = id.clone();
         self.shared.registry.publish(snap.clone(), &self.mailbox);
         self.shared.emit(DaemonEvent::Changed);
+        let points = !["keyboard", "numpad", "remote-control"].contains(&snap.kind.as_str());
         self.snap = Some(snap);
+        self.equip();
+        self.shared.claims.take(self.claim.spot.clone(), &self.mailbox, points);
         info!("{name} ({id}) connected via {:?}", self.connection.transport);
 
         self.away = !*self.shared.present.borrow();
@@ -518,10 +558,100 @@ impl Actor {
         self.shared.emit(DaemonEvent::Changed);
     }
 
+    // ---------------------------------------------------------------- event nodes
+
+    /// These are its event nodes now, and they may be opened.
+    fn listen(&mut self, nodes: Vec<MouseNode>) {
+        self.ears.listen(nodes);
+        self.equip();
+        self.plan_ears();
+        self.publish();
+    }
+
+    /// Whether HID++ tells about a button, or could hand it over.
+    fn is_hidpp(&self, key: &str) -> bool {
+        self.controls.iter().any(|c| c.is_divertable() && controls::control_key(c.cid) == key)
+    }
+
+    /// Adds what the event nodes can do that HID++ can't.
+    fn equip(&mut self) {
+        if self.ears.nodes().is_empty() {
+            return;
+        }
+        // One that can't hand over any of its buttons has them all here.
+        let named: &[&str] =
+            if self.controls.is_empty() { &["right", "middle", "back", "forward"] } else { &["right"] };
+        let named = named.iter().filter(|key| !self.is_hidpp(key)).filter_map(|key| ear::code(key));
+        let mut heard: Vec<Control> = named.filter(|code| self.ears.has(*code)).map(ear::control).collect();
+        let Some(mut snap) = self.snap.take() else { return };
+        let found = |c: &Control| c.key.starts_with("button-");
+        heard.extend(snap.controls.iter().filter(|c| found(c)).cloned());
+        snap.controls.retain(|c| ear::code(&c.key).is_none() || self.is_hidpp(&c.key));
+        snap.controls.splice(0..0, heard);
+        let (caps, wheel) = (&mut snap.capabilities, self.ears.has_wheel());
+        caps.gestures = snap.controls.iter().any(|c| c.gestures);
+        caps.scroll_speed = wheel;
+        caps.pointer_speed = caps.dpi.is_none();
+        caps.invert_scroll = snap.state.invert_scroll.is_some() || wheel;
+        self.snap = Some(snap);
+    }
+
+    fn plan_ears(&mut self) {
+        let Some(snap) = &self.snap else { return };
+        let config = self.shared.config.device(&snap.id);
+        let buttons: BTreeSet<u16> = snap.controls.iter().filter_map(|c| ear::code(&c.key)).collect();
+        let own = Own {
+            buttons: buttons.into_iter().filter(|code| !self.is_hidpp(&ear::key(*code))).collect(),
+            pointer_speed: snap.capabilities.dpi.is_none(),
+            scroll_speed: true,
+            invert_scroll: snap.state.invert_scroll.is_none(),
+            tilt: false,
+        };
+        self.ears.plan(Plan::new(&own, &self.bindings, &config, &self.shared.config.general()));
+    }
+
+    async fn on_heard(&mut self, heard: Heard) {
+        match heard {
+            Heard::Button { code, pressed, taken } => {
+                let key = ear::key(code);
+                let is = |c: &reprog_controls::ControlInfo| controls::control_key(c.cid) == key;
+                if !taken && self.controls.iter().any(|c| is(c) && self.analytics.contains(&c.cid)) {
+                    return;
+                }
+                if self.controls.is_empty() && code >= evdev::KeyCode::BTN_FORWARD.0 {
+                    self.found(ear::control(code));
+                }
+                self.hand.button(&self.ears, &self.bindings, code, pressed, taken).await;
+            }
+            Heard::Motion { dx, dy } => {
+                let dpi = self.snap.as_ref().and_then(|s| s.state.dpi).unwrap_or(1000);
+                self.hand.motion(dx, dy, dpi).await;
+            }
+            Heard::Trouble(trouble) => {
+                if let Some(snap) = self.snap.as_mut() {
+                    snap.error = trouble;
+                }
+                self.publish();
+            }
+            Heard::Gone => self.hand.let_go(),
+        }
+    }
+
+    /// One more button that was pressed for the first time.
+    fn found(&mut self, control: Control) {
+        let Some(snap) = self.snap.as_mut().filter(|s| !s.controls.iter().any(|c| c.key == control.key)) else {
+            return;
+        };
+        snap.controls.push(control);
+        self.plan_ears();
+        self.publish();
+    }
+
     /// Lets go of everything that is held, while the device can still be told.
     async fn let_go(&mut self) {
         self.pressed.clear();
         self.hand.let_go();
+        self.ears.close();
         if let Some(dpi) = self.shift_saved_dpi.take() {
             self.write_dpi(dpi).await;
         }
@@ -648,7 +778,8 @@ impl Actor {
         let (profile, profile_dpi) = (profile.map(|p| p.id.clone()), profile.and_then(|p| p.dpi));
         let active = self.snap.as_ref().and_then(|s| s.active_profile.clone());
         if !force && profile == active && bindings == self.bindings && profile_dpi == self.profile_dpi {
-            return;
+            // How fast it goes may be different all the same.
+            return self.plan_ears();
         }
         if profile != active {
             debug!("{}: profile {profile:?} for {:?}", self.label(), self.app.app_id);
@@ -657,6 +788,7 @@ impl Actor {
             snap.active_profile = profile;
         }
         self.bindings = bindings;
+        self.plan_ears();
         if self.pressed.is_empty() {
             self.apply_bindings().await;
         } else {
@@ -848,7 +980,9 @@ impl Actor {
     async fn on_buttons(&mut self, now: Vec<u16>) {
         let before = std::mem::replace(&mut self.pressed, now.clone());
         for cid in before.iter().filter(|c| !now.contains(c)) {
-            self.hand.release(&controls::control_key(*cid), Self::native_action(*cid)).await;
+            if self.hand.release(&controls::control_key(*cid)).await {
+                self.shared.executor.run(&Self::native_action(*cid), Some(&self.mailbox));
+            }
         }
         for cid in now.into_iter().filter(|c| !before.contains(c)) {
             let action = match self.binding_for(cid) {

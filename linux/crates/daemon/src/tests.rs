@@ -25,6 +25,9 @@ use crate::memory::Memory;
 use crate::notify::Notifier;
 use crate::window::ActiveApp;
 
+mod plain;
+mod real;
+
 const DIRECT: u8 = 0xFF;
 const GESTURE: u16 = 0x00C3;
 const BACK: u16 = 0x0053;
@@ -56,6 +59,7 @@ impl Harness {
             executor,
             notifier,
             registry: Default::default(),
+            claims: Default::default(),
             events: events_tx,
             active_app: app_rx,
             present: present_rx,

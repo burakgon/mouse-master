@@ -550,9 +550,10 @@ pub fn spawn(topology: Topology) -> io::Result<(OwnedFd, NodeInfo, SimHandle)> {
     let (host, device) = socketpair()?;
     let (info, topology) = match topology {
         Topology::Direct(spec) => {
+            let devnode = PathBuf::from(format!("/sim/{}", spec.name.to_lowercase().replace(' ', "-")));
             let info = NodeInfo {
-                devnode: PathBuf::from(format!("/sim/{}", spec.name.to_lowercase().replace(' ', "-"))),
-                syspath: PathBuf::from("/sys/devices/virtual/sim"),
+                place: devnode.clone(),
+                devnode,
                 bus: Bus::Bluetooth,
                 vendor_id: 0x046D,
                 product_id: spec.model_pid,
@@ -570,9 +571,10 @@ pub fn spawn(topology: Topology) -> io::Result<(OwnedFd, NodeInfo, SimHandle)> {
                 ReceiverKind::Lightspeed => (0xC539, "Logitech USB Receiver (Lightspeed)"),
                 ReceiverKind::Nano => (0xC534, "Logitech USB Receiver (Nano)"),
             };
+            let devnode = PathBuf::from(format!("/sim/receiver-{pid:04x}"));
             let info = NodeInfo {
-                devnode: PathBuf::from(format!("/sim/receiver-{pid:04x}")),
-                syspath: PathBuf::from("/sys/devices/virtual/sim"),
+                place: devnode.clone(),
+                devnode,
                 bus: Bus::Usb,
                 vendor_id: 0x046D,
                 product_id: pid,

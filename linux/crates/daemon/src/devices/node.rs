@@ -13,13 +13,13 @@ use hidpp::{Channel, DEVICE_INDEX_SELF};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
+use super::mice::{RECEIVER, Spot};
 use super::snapshot::{Connection, Transport};
 use super::{DeviceMsg, Mailbox, Shared, actor};
 
 #[derive(Debug)]
 enum NodeEvent {
     Added(NodeInfo),
-    Removed(PathBuf),
     Exited(PathBuf),
 }
 
@@ -27,84 +27,51 @@ fn interesting(info: &NodeInfo) -> bool {
     info.is_logitech() && info.reports.is_hidpp() && !info.is_dj_child
 }
 
-/// Watches udev for hidraw nodes on a dedicated thread (libudev is not thread safe).
-fn spawn_udev_monitor(tx: mpsc::UnboundedSender<NodeEvent>) {
-    let result = std::thread::Builder::new().name("udev-monitor".into()).spawn(move || {
-        let socket =
-            match udev::MonitorBuilder::new().and_then(|b| b.match_subsystem("hidraw")).and_then(|b| b.listen()) {
-                Ok(s) => s,
-                Err(e) => {
-                    warn!("cannot monitor udev, hotplug disabled: {e}");
-                    return;
-                }
-            };
-        let fd = socket.as_raw_fd();
+/// Tells about every device of a subsystem that is there or comes (true), changes (true again) or goes (false), until
+/// `each` says that nobody listens any more. In a thread of its own, since libudev isn't thread safe.
+pub fn follow(subsystem: &'static str, mut each: impl FnMut(&udev::Device, bool) -> bool + Send + 'static) {
+    let mut follow = move || -> std::io::Result<()> {
+        // First whoever comes, or one could be missed in between.
+        let socket = udev::MonitorBuilder::new()?.match_subsystem(subsystem)?.listen()?;
+        let mut all = udev::Enumerator::new()?;
+        all.match_subsystem(subsystem)?;
+        if !all.scan_devices()?.all(|dev| each(&dev, true)) {
+            return Ok(());
+        }
         loop {
-            let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-            let n = unsafe { libc::poll(&mut pfd, 1, -1) };
-            if n < 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
+            let mut pfd = libc::pollfd { fd: socket.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            if unsafe { libc::poll(&mut pfd, 1, -1) } < 0 {
+                match std::io::Error::last_os_error() {
+                    e if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    e => return Err(e),
                 }
-                warn!("udev monitor poll failed");
-                return;
             }
             for event in socket.iter() {
-                let dev = event.device();
-                match event.event_type() {
-                    udev::EventType::Add => {
-                        if let Some(info) = NodeInfo::from_udev(&dev) {
-                            if interesting(&info) && tx.send(NodeEvent::Added(info)).is_err() {
-                                return;
-                            }
-                        }
-                    }
-                    udev::EventType::Remove => {
-                        if let Some(node) = dev.devnode() {
-                            if tx.send(NodeEvent::Removed(node.to_path_buf())).is_err() {
-                                return;
-                            }
-                        }
-                    }
-                    _ => {}
+                let here = !matches!(event.event_type(), udev::EventType::Remove | udev::EventType::Unbind);
+                if !each(&event.device(), here) {
+                    return Ok(());
                 }
             }
         }
+    };
+    let thread = std::thread::Builder::new().name(format!("udev {subsystem}")).spawn(move || {
+        if let Err(e) = follow() {
+            warn!("cannot follow what is plugged in ({subsystem}): {e}");
+        }
     });
-    if let Err(e) = result {
-        warn!("cannot start udev monitor thread: {e}");
+    if let Err(e) = thread {
+        warn!("cannot follow what is plugged in: {e}");
     }
 }
 
-/// Discovers nodes and keeps one task running per node.
+/// Keeps one task running for each node that speaks HID++.
 pub async fn run(shared: Arc<Shared>) {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    spawn_udev_monitor(tx.clone());
-    match hidraw::enumerate() {
-        Ok(nodes) => {
-            for info in nodes {
-                let _ = tx.send(NodeEvent::Added(info));
-            }
-        }
-        Err(e) => warn!("cannot enumerate hidraw devices: {e}"),
-    }
-    // Nodes that could not be opened (no access yet) are found again when our
-    // session becomes active.
-    {
-        let tx = tx.clone();
-        let mut present = shared.present.clone();
-        tokio::spawn(async move {
-            while present.changed().await.is_ok() {
-                if *present.borrow_and_update() {
-                    if let Ok(nodes) = hidraw::enumerate() {
-                        for info in nodes {
-                            let _ = tx.send(NodeEvent::Added(info));
-                        }
-                    }
-                }
-            }
-        });
-    }
+    let found = tx.clone();
+    follow("hidraw", move |dev, here| match NodeInfo::from_udev(dev).filter(|info| here && interesting(info)) {
+        Some(info) => found.send(NodeEvent::Added(info)).is_ok(),
+        None => true,
+    });
     let mut active: HashSet<PathBuf> = HashSet::new();
     while let Some(event) = rx.recv().await {
         match event {
@@ -114,13 +81,16 @@ pub async fn run(shared: Arc<Shared>) {
                 }
                 let shared = shared.clone();
                 let tx = tx.clone();
+                let receiver = receiver::receiver_model(info.vendor_id, info.product_id).is_some();
+                let spot = Spot::new(&info, if receiver { RECEIVER } else { DEVICE_INDEX_SELF });
+                shared.claims.ask(spot.clone());
                 tokio::spawn(async move {
                     let path = info.devnode.clone();
-                    run_node(shared, info).await;
+                    run_node(shared.clone(), info).await;
+                    shared.claims.leave(&spot);
                     let _ = tx.send(NodeEvent::Exited(path));
                 });
             }
-            NodeEvent::Removed(path) => debug!("udev: removed {}", path.display()),
             NodeEvent::Exited(path) => {
                 active.remove(&path);
             }
@@ -213,6 +183,14 @@ async fn run_receiver(
     // Ask for a connection notification for every paired device.
     if let Err(e) = rx.trigger_device_arrival().await {
         warn!("{}: cannot list paired devices: {e}", model.name);
+    }
+    {
+        // They come at once. What hasn't come by then isn't there.
+        let (shared, spot) = (shared.clone(), Spot::new(channel.info(), RECEIVER));
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            shared.claims.leave(&spot);
+        });
     }
     while let Some(report) = events.recv().await {
         if let Some(event) = receiver::decode_event(&report) {

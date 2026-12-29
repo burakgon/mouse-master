@@ -28,10 +28,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use tokio::sync::{Notify, broadcast, watch};
+use evdev::KeyCode;
+use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
+use crate::devices::ear::Puppet;
+use crate::devices::mice::{self, Change, Facts, MouseNode};
 use crate::devices::{DaemonEvent, DeviceMsg, Shared};
 use crate::input::InputSink;
 use crate::memory::Memory;
@@ -115,6 +118,7 @@ async fn run(args: Args) -> Result<()> {
         executor,
         notifier,
         registry: Default::default(),
+        claims: Default::default(),
         events: events_tx.clone(),
         active_app: app_rx.clone(),
         present: present_rx,
@@ -164,21 +168,33 @@ async fn run(args: Args) -> Result<()> {
     if !args.demo {
         tokio::spawn(session::run(present_tx));
     }
-    let mut _simulations = Vec::new();
+    // They are there for as long as this is.
+    let mut _simulations: Vec<Box<dyn std::any::Any + Send>> = Vec::new();
     if args.demo {
         use hidpp::sim::{DeviceSpec, Topology};
         info!("demo mode: using simulated devices");
         let master = devices::node::spawn_sim(shared.clone(), Topology::Direct(DeviceSpec::mx_master_3s()))?;
+        let receiver =
+            Topology::Receiver { kind: hidpp::receiver::ReceiverKind::Bolt, devices: vec![DeviceSpec::mx_master_4()] };
+        _simulations.push(Box::new(devices::node::spawn_sim(shared.clone(), receiver)?));
+        let facts = Facts {
+            vendor: 0x1BCF,
+            product: 0x0053,
+            name: "USB Optical Mouse".into(),
+            maker: Some("Trust".into()),
+            ..Default::default()
+        };
+        let (plugs, plugged_in) = mpsc::unbounded_channel();
+        let (ordinary, puppet) = MouseNode::puppet(facts, 5);
+        let _ = plugs.send(Change::Here(ordinary));
+        tokio::spawn(mice::follow(shared.clone(), plugged_in));
         if args.showcase {
-            tokio::spawn(showcase(master.clone()));
+            tokio::spawn(showcase(master.clone(), puppet));
         }
-        _simulations.push(master);
-        _simulations.push(devices::node::spawn_sim(
-            shared.clone(),
-            Topology::Receiver { kind: hidpp::receiver::ReceiverKind::Bolt, devices: vec![DeviceSpec::mx_master_4()] },
-        )?);
+        _simulations.push(Box::new((master, plugs)));
     } else {
         tokio::spawn(devices::node::run(shared.clone()));
+        tokio::spawn(devices::mice::run(shared.clone()));
     }
 
     tokio::select! {
@@ -208,8 +224,8 @@ async fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
-/// Scripted input on a simulated MX Master 3S: gestures, then a few buttons, in a loop.
-async fn showcase(sim: hidpp::sim::SimHandle) {
+/// Scripted input on the simulated MX Master 3S and the ordinary mouse: gestures, then a few buttons, in a loop.
+async fn showcase(sim: hidpp::sim::SimHandle, ordinary: Puppet) {
     const SLOT: u8 = 0xFF;
     const GESTURE: u16 = 0x00C3;
     const STEPS: usize = 24;
@@ -240,6 +256,19 @@ async fn showcase(sim: hidpp::sim::SimHandle) {
             sim.press(SLOT, &[cid]);
             pause(350).await;
             sim.release_all(SLOT);
+            pause(450).await;
+        }
+        ordinary.button(KeyCode::BTN_RIGHT, true);
+        for _ in 0..STEPS {
+            ordinary.moves(0, -18);
+            pause(20).await;
+        }
+        ordinary.button(KeyCode::BTN_RIGHT, false);
+        pause(1300).await;
+        for code in [KeyCode::BTN_SIDE, KeyCode::BTN_EXTRA, KeyCode::BTN_FORWARD] {
+            ordinary.button(code, true);
+            pause(350).await;
+            ordinary.button(code, false);
             pause(450).await;
         }
         pause(800).await;

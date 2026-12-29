@@ -100,11 +100,25 @@ impl ReportSupport {
     }
 }
 
+/// Where a device is plugged in: its USB device, or what stands for it on another bus. All of its nodes, of whatever
+/// kind, have that in common.
+pub fn place(dev: &udev::Device, bus: Bus) -> PathBuf {
+    let usb = (bus == Bus::Usb).then(|| dev.parent_with_subsystem_devtype("usb", "usb_device").ok()?).flatten();
+    let place =
+        usb.or_else(|| dev.parent_with_subsystem("hid").ok()?).or_else(|| dev.parent_with_subsystem("serio").ok()?);
+    place.map_or_else(|| dev.syspath().to_path_buf(), |p| p.syspath().to_path_buf())
+}
+
+pub fn is_logitech(vendor: u16, product: u16) -> bool {
+    vendor == LOGITECH_VENDOR_ID || (vendor == LENOVO_VENDOR_ID && product == 0x6042)
+}
+
 /// Static information about a hidraw node, gathered from udev and sysfs.
 #[derive(Debug, Clone, Serialize)]
 pub struct NodeInfo {
     pub devnode: PathBuf,
-    pub syspath: PathBuf,
+    /// See [`place`].
+    pub place: PathBuf,
     pub bus: Bus,
     pub vendor_id: u16,
     pub product_id: u16,
@@ -120,7 +134,7 @@ pub struct NodeInfo {
 
 impl NodeInfo {
     pub fn is_logitech(&self) -> bool {
-        self.vendor_id == LOGITECH_VENDOR_ID || (self.vendor_id == LENOVO_VENDOR_ID && self.product_id == 0x6042)
+        is_logitech(self.vendor_id, self.product_id)
     }
 
     /// Reads node information for a hidraw device from udev.
@@ -133,10 +147,11 @@ impl NodeInfo {
         let uniq = hid.property_value("HID_UNIQ").and_then(|v| v.to_str()).unwrap_or_default().to_string();
         let is_dj_child = hid.parent().and_then(|p| p.subsystem().map(|s| s == "hid")).unwrap_or(false);
         let descriptor = std::fs::read(hid.syspath().join("report_descriptor")).unwrap_or_default();
+        let bus = Bus::from_hid_bus(bus);
         Some(NodeInfo {
             devnode,
-            syspath: dev.syspath().to_path_buf(),
-            bus: Bus::from_hid_bus(bus),
+            place: place(dev, bus),
+            bus,
             vendor_id,
             product_id,
             name,

@@ -1,8 +1,13 @@
-//! Device management: hidraw nodes, receivers, and one actor task per device.
+//! The mice: those that speak HID++ ([`node`], [`actor`]) and all others ([`mice`], [`plain`]), with one task for each.
 
 pub mod actor;
+pub mod ear;
 pub mod hand;
+pub mod kernel;
+pub mod mice;
 pub mod node;
+pub mod plain;
+pub mod power;
 pub mod snapshot;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +25,9 @@ use crate::dbus::Clients;
 use crate::memory::Memory;
 use crate::notify::Notifier;
 use crate::window::ActiveApp;
-use snapshot::DeviceSnapshot;
+use ear::Heard;
+use mice::{Claims, MouseNode};
+use snapshot::{Charge, DeviceSnapshot};
 
 /// What clients are told.
 #[derive(Debug, Clone)]
@@ -45,11 +52,14 @@ pub enum Command {
 
 pub type Outcome = Result<(), String>;
 
-#[derive(Debug)]
 pub enum DeviceMsg {
     Report(hidpp::Report),
     /// The receiver reported the device going on- or offline.
     Online(bool),
+    /// Its event nodes, as far as they may be opened.
+    Nodes(Vec<MouseNode>),
+    Heard(Heard),
+    Battery(Option<Charge>),
     Command(Command, oneshot::Sender<Outcome>),
     /// Something an action asks for.
     Do(DeviceRequest),
@@ -128,6 +138,7 @@ pub struct Shared {
     pub executor: Executor,
     pub notifier: Notifier,
     pub registry: Registry,
+    pub claims: Claims,
     pub events: broadcast::Sender<DaemonEvent>,
     pub active_app: watch::Receiver<ActiveApp>,
     /// False while another user's session has the seat.
