@@ -3,6 +3,12 @@
 Mouse Master for Mac and Linux. The app shows the same under *Settings › What is new*, and so does the page of each
 [release](https://github.com/burakgon/mouse-master/releases).
 
+## 2.0.1
+
+### On Linux
+
+- The symbol in the tray is there after every login. It could stay away if the panel came up in the very same moment.
+
 ## [2.0.0] - 2026-12-30
 
 One app for the Mac and for Linux, for every mouse there is, with a window that is made of light and glass.
