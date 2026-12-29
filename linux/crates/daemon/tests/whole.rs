@@ -304,6 +304,16 @@ async fn newer_versions() {
     desk.line(&item, "Restart: Mouse Master 9.0.0 is here").await;
     drop(service);
 
+    // It was to take over, and didn't start. That is still so when it is found once more.
+    std::fs::write(desk.file("config.state.json"), kept.to_string().replace("false", "true")).unwrap();
+    until("the end", async || (!desk.is_there(SERVICE).await).then_some(())).await;
+    let service = desk.service(&[("MOUSE_MASTER_FEED", &address)]).await;
+    let in_vain = async || update().await["error"].as_str().is_some_and(|e| e.starts_with("Mouse Master 9.0.0 didn’t"));
+    until("why it didn't", async || in_vain().await.then_some(())).await;
+    assert_eq!(desk.say(look.clone()).await.unwrap()["text"], "There is Mouse Master 9.0.0");
+    assert!(in_vain().await);
+    drop(service);
+
     // Somebody has built this one by hand, and looks after it.
     std::fs::remove_file(desk.file("mouse-master/place")).unwrap();
     until("the end", async || (!desk.is_there(SERVICE).await).then_some(())).await;

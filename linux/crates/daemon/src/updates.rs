@@ -100,15 +100,17 @@ impl Shared {
         if let Some(version) = latest.as_ref().filter(|_| available) {
             info!("Mouse Master {version} is out, and this is {VERSION}");
         }
-        let is_here = available && self.memory.waits().is_some_and(|w| Some(w.version) == latest);
+        let waits = self.memory.waits().filter(|w| available && Some(&w.version) == latest.as_ref());
         self.updating(|u| {
             *u = Update {
-                phase: if is_here { Phase::Ready } else { Phase::Idle },
+                phase: if waits.is_some() { Phase::Ready } else { Phase::Idle },
                 available,
                 latest_version: latest,
                 notes: found.as_ref().and_then(|r| r.notes.clone()),
                 page_url: found.as_ref().map(|r| r.page.clone()),
                 checked_at: Some(checked),
+                // That is as true as before.
+                error: waits.filter(|w| w.tried).map(|w| didnt_start(&w.version)),
                 ..Default::default()
             }
         });
