@@ -51,9 +51,9 @@ public struct KeyCombo: Hashable, Sendable, Codable {
         self.display = display
     }
 
-    /// As it was just pressed. Arrows, F-keys and the like carry fn by themselves.
+    /// As it was just pressed. Arrows, F-keys and the like say that fn is held even if it isn't.
     public init(recorded keyCode: Int, held: Modifiers) {
-        let carriesFn = KeyCode.functionFlagKeys.contains(keyCode) || KeyNames.isSpecial(keyCode)
+        let carriesFn = KeyCode.functionFlagKeys.contains(keyCode) || KeyCode.functionKeys.contains(keyCode)
         self.init(keyCode: keyCode, modifiers: carriesFn ? held.subtracting(.function) : held)
     }
 

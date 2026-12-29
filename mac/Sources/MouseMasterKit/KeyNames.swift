@@ -26,6 +26,7 @@ public enum KeyCode {
     /// Keys that physically carry the fn flag (arrows and the navigation block).
     public static let functionFlagKeys: Set<Int> = [leftArrow, rightArrow, upArrow, downArrow, home, end,
                                                     pageUp, pageDown, forwardDelete, help]
+    public static let functionKeys: Set<Int> = [f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20]
 }
 
 public enum KeyNames {
@@ -55,8 +56,6 @@ public enum KeyNames {
 
     /// Layout aware names supplied by the app (character keys only).
     nonisolated(unsafe) public static var layoutName: ((Int) -> String?)?
-
-    public static func isSpecial(_ code: Int) -> Bool { special[code] != nil }
 
     public static func name(for code: Int) -> String {
         if let s = special[code] { return s }

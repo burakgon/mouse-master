@@ -15,7 +15,7 @@ final class KeyRecorder {
         // Takes ⌘Space and the like away from the system (only with the Accessibility permission).
         systemKeys = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
-            MainActor.assumeIsolated { self?.heard(event) }
+            MainActor.assumeIsolated { _ = Self.message(for: event).map { self?.onKey($0) } }
             return nil
         }
     }
@@ -28,16 +28,17 @@ final class KeyRecorder {
         systemKeys = nil
     }
 
-    private func heard(_ event: NSEvent) {
+    /// What the page is told about it, if anything.
+    static func message(for event: NSEvent) -> [String: Any]? {
         let held = Modifiers(event.modifierFlags)
         switch event.type {
         case .flagsChanged:
-            onKey(["event": "key", "modifiers": held.names, "display": held.symbols, "only": true])
+            return ["event": "key", "modifiers": held.names, "display": held.symbols, "only": true]
         case .keyDown where !event.isARepeat:
             let combo = KeyCombo(recorded: Int(event.keyCode), held: held)
-            onKey(["event": "key", "keyCode": Int(event.keyCode), "modifiers": combo.modifiers.names, "display": combo.label])
+            return ["event": "key", "keyCode": Int(event.keyCode), "modifiers": combo.modifiers.names, "display": combo.label]
         default:
-            break
+            return nil
         }
     }
 }
