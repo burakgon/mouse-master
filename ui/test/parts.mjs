@@ -268,7 +268,7 @@ export const parts = {
     await t.run(() => ((agent.state.followsApps = false), agent.push()));
     await t.is('no apps where nobody knows which one is in front', () => get().app === 'all' && !document.querySelector('.apps'));
     await t.run(() => set({ at: 'settings', open: null }));
-    await t.is('and it says so', () => /Not here/.test(row('each').textContent));
+    await t.is('and it says so', () => /Not on this desktop/.test(row('each').textContent));
   }) },
 
   same: { run: with_(async (t) => {

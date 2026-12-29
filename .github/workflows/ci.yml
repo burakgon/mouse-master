@@ -23,6 +23,7 @@ jobs:
       window: ${{ steps.look.outputs.window }}
       mac: ${{ steps.look.outputs.mac }}
       linux: ${{ steps.look.outputs.linux }}
+      file: ${{ steps.look.outputs.file }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +40,9 @@ jobs:
           {
             echo "window=$(touched '(ui|contract)/|CHANGELOG\.md$')"
             echo "mac=$(touched '(mac|ui|contract)/')"
-            echo "linux=$(touched '(linux|ui|contract)/')"
+            echo "linux=$(touched '(linux|contract)/')"
+            # Any commit on main may be the one that is published, so there the file for Linux is made from each.
+            echo "file=$([[ $GITHUB_EVENT_NAME != pull_request ]] && echo true || touched '(linux|ui|contract)/')"
           } >> "$GITHUB_OUTPUT"
 
   window:
@@ -94,3 +97,43 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - if: matrix.what == 'app'
         run: CODESIGN_IDENTITY=- mac/scripts/build.sh
+
+  linux:
+    name: Linux, tests
+    needs: touched
+    if: needs.touched.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # The system it is built in, and whatever it has been built with before.
+      - uses: actions/cache@v6
+        with:
+          path: linux/build/cache
+          key: linux-tests-${{ hashFiles('linux/packaging/Dockerfile', 'linux/**/Cargo.lock') }}
+          restore-keys: linux-tests-
+      - run: linux/packaging/build.sh test
+
+  file:
+    name: Linux, the file
+    needs: touched
+    if: needs.touched.outputs.file == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: linux/build/cache
+          key: linux-file-${{ hashFiles('linux/packaging/Dockerfile', 'linux/**/Cargo.lock', 'ui/package-lock.json') }}
+          restore-keys: linux-file-
+      - run: linux/packaging/build.sh
+      # scripts/release.sh takes this one, signs it and publishes it.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: linux/build/Mouse-Master-x86_64.AppImage
+          if-no-files-found: error
+          compression-level: 0
+      # As somebody opens it who has just downloaded it, on systems that have never seen it.
+      - run: linux/packaging/starts.sh linux/build/Mouse-Master-x86_64.AppImage
