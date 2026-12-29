@@ -6,9 +6,9 @@
 #                               published as it is afterwards, unless something was committed since.
 #
 # Nothing is built twice, and nothing waits for what it doesn't need. GitHub tests every commit and makes the file for
-# Linux from it, and that very file is published: a commit that was tested in its pull request goes out at once. Meanwhile
-# this Mac builds its own app, signs it and has it notarized. Both appear together, and every installed copy finds them by
-# itself.
+# Linux from it, and that very file is published: a commit that was tested in its pull request goes out at once, and one
+# that is still being tested as soon as it has been through. Meanwhile this Mac builds its own app, signs it and has it
+# notarized. Both appear together, and every installed copy finds them by itself.
 #
 # This runs on the Mac that has the two keys: the Developer ID certificate (see mac/scripts/release.sh) and the key for
 # Linux, ~/.config/mouse-master/update.key with its password beside it. Both stay there.
@@ -50,33 +50,32 @@ runs() { gh run list --workflow ci.yml --commit "$commit" --limit 1 --json datab
 make_all() {
     rm -rf "$out"
     mkdir -p "$out"
-    # Its pull request may have been through already. main is in this commit, so what was tested there was the same.
+    # Its pull request may have been through already, or be on its way. main is in this commit, so what is tested there is
+    # the same.
     local run
     run=$(runs --status success)
-    if [[ -n "$run" ]] && gh run download "$run" --name linux --dir "$out" 2>/dev/null; then
-        say "GitHub has tested this commit, and made the file for Linux"
-    else
-        run=
-        [[ $dry == 0 ]] || is_on_main || fail "GitHub hasn't tested this commit: it needs a pull request that has been through"
+    [[ -n "$run" ]] || run=$(runs)
+    if [[ -z "$run" ]]; then
+        [[ $dry == 0 ]] || is_on_main || fail "GitHub doesn't know this commit: it needs a pull request"
         push
     fi
+
     say "Building Mouse Master $version for the Mac"
     mac/scripts/release.sh > "$out/mac.log" 2>&1 &
     mac=$!
     trap 'kill $mac 2>/dev/null || true' EXIT
 
-    if [[ -z "$run" ]]; then
-        say "Waiting for GitHub"
-        # The run for this commit takes a moment to appear after a push.
-        for _ in $(seq 40); do
-            run=$(runs --branch main)
-            [[ -z "$run" ]] || break
-            sleep 3
-        done
-        [[ -n "$run" ]] || fail "GitHub doesn't test $commit"
-        gh run watch "$run" --exit-status --interval 10 > "$out/ci.log" 2>&1 || fail "The tests failed: $(gh run view "$run" --json url --jq .url)"
-        gh run download "$run" --name linux --dir "$out"
-    fi
+    # The run for this commit takes a moment to appear after a push.
+    for _ in $(seq 40); do
+        [[ -z "$run" ]] || break
+        sleep 3
+        run=$(runs)
+    done
+    [[ -n "$run" ]] || fail "GitHub doesn't test $commit"
+    # Says nothing and is over at once if it has been through.
+    gh run watch "$run" --exit-status --interval 10 > "$out/ci.log" 2>&1 || fail "The tests failed: $(gh run view "$run" --json url --jq .url)"
+    gh run download "$run" --name linux --dir "$out"
+    say "GitHub has tested this commit, and made the file for Linux"
 
     chmod +x "$out/$file"
     MOUSE_MASTER_KEY=$(cat "$keys/update.key") MOUSE_MASTER_KEY_PASSWORD=$(cat "$keys/update.password") \
