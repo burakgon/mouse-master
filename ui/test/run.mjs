@@ -1,9 +1,10 @@
 // npm test [part …] : the whole window in a real browser, on the example agent, with real clicks. The clock is led by hand and
-// nothing is drawn, so hours of it take seconds and no graphics card is needed. The parts run side by side.
+// nothing is drawn, so hours of it take seconds and no graphics card is needed. The parts run side by side, one for each core.
+//   AT_ONCE=4                fewer of them
 //   CHROME=/path/to/chrome   another browser than the one that is found
 //   SHOW=1                   with light, and with a picture of what went wrong
 import { existsSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { availableParallelism, homedir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
@@ -28,10 +29,10 @@ function browser() {
 const server = await createServer({ configFile: new URL('../vite.config.ts', import.meta.url).pathname, root: new URL('..', import.meta.url).pathname, logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
 await server.listen();
 const base = server.resolvedUrls.local[0];
-const chrome = await chromium.launch({ ...browser(), headless: true });
+const chrome = await chromium.launch({ ...browser(), headless: true, args: ['--enable-unsafe-swiftshader'] });
 
-/** One window. `is` waits until something is so, `tap` presses something, `press` a button of the real mouse. */
-async function open(name, { url = '', keep, size = [690, 877], calm = false } = {}) {
+/** One window. `real`: with light, and by the clock on the wall. `is` waits until something is so, `tap` presses something, `press` a button of the real mouse. */
+async function open(name, { url = '', keep, size = [690, 877], calm = false, real = false, before } = {}) {
   const context = await chrome.newContext({ viewport: { width: size[0], height: size[1] }, reducedMotion: calm ? 'reduce' : 'no-preference' });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
@@ -40,10 +41,11 @@ async function open(name, { url = '', keep, size = [690, 877], calm = false } = 
   page.on('console', (m) => m.type() === 'error' && bad.push(`said: ${m.text()}`));
   // Whoever is known already is not met again.
   if (keep !== null) await context.addInitScript((k) => localStorage.getItem('mouse-master') ?? localStorage.setItem('mouse-master', k), JSON.stringify({ met: true, mouse: MASTER, knows: true, os: 'mac', ...keep }));
+  if (before) await context.addInitScript(before);
   const start = async () => {
-    await page.goto(`${base}?${process.env.SHOW ? '' : 'blind&'}film&${/os=/.test(url) ? '' : 'os=mac&'}${url}`);
+    await page.goto(`${base}?${real ? '' : `${process.env.SHOW ? '' : 'blind&'}film&`}${/os=/.test(url) ? '' : 'os=mac&'}${url}`);
     await page.waitForFunction(() => window.ready);
-    await go(1400);
+    if (!real) await go(1400);
   };
   const go = (ms) => page.evaluate((n) => void window.__go(n), ms);
   const cdp = await context.newCDPSession(page);
@@ -82,7 +84,7 @@ async function open(name, { url = '', keep, size = [690, 877], calm = false } = 
 }
 
 let wrong = 0;
-await Promise.all(Object.entries(parts).filter(([name]) => !only.length || only.includes(name)).map(async ([name, { how, run }]) => {
+async function one(name, { how, run }) {
   const from = performance.now();
   let bad = [];
   try {
@@ -95,6 +97,11 @@ await Promise.all(Object.entries(parts).filter(([name]) => !only.length || only.
   }
   wrong += bad.length;
   console.log(`${bad.length ? '✗' : '✓'} ${name.padEnd(12)} ${((performance.now() - from) / 1000).toFixed(1)} s${bad.map((b) => `\n    ${b.split('\n').slice(0, 4).join('\n    ')}`).join('')}`);
+}
+// As many at once as there are cores: more of them would only wait for each other.
+const all = Object.entries(parts).filter(([name]) => !only.length || only.includes(name));
+await Promise.all(Array.from({ length: +(process.env.AT_ONCE ?? availableParallelism()) }, async () => {
+  for (let next = all.shift(); next; next = all.shift()) await one(...next);
 }));
 await chrome.close();
 await server.close();

@@ -119,6 +119,10 @@ export class Stage {
     const wide = Math.min(room.w * 0.86, 820, this.tall() * p.wide);
     return { x: room.x + room.w / 2, y: this.wordY, wide, em: wide / p.wide / SHEET };
   }
+  /** The same once more: the light has only just come. */
+  again() {
+    if (this.word) this.glass.write(this.word, ...(this.lies(this.word).slice(0, 3) as [number, number, number]));
+  }
   /** Somebody is writing it just now, and the glass writes along. */
   types(text: string) {
     if (text === this.word) return;

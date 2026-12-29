@@ -345,7 +345,12 @@ const first = new First(glass, stage, column, drips, (meets) => {
   // The words that say what else there is are the last drop.
   if (meets) tabs.born(() => first.spot(null), get());
   around(get());
+  const name = later;
+  later = null;
+  if (name) after(meets ? 1100 : 300, () => ears.shows(name));
 });
+/** What somebody has asked to see while the two were still meeting. */
+let later: string | null = null;
 
 function mean(id: string | null) {
   if (id === meant) return;
@@ -746,37 +751,45 @@ addEventListener('keydown', (e) => {
 
 glass.came = () => (place(), shine());
 // It begins ----------------------------------------------------------------------------------------------------------------------------------
-addEventListener('resize', () => glass.form && place(true));
+addEventListener('resize', () => place(true));
+/** The light goes on, and writes what stood there without it. */
+function dawns() {
+  root.classList.replace('dark', 'dawn');
+  after(900, () => root.classList.remove('dawn'));
+  glass.power.jump(0).go(1, [5, 1]);
+  glass.light.gather(0, 0, 24);
+  stage.again();
+}
 async function begins() {
   // The agent says at once which mice there are. If it is only starting itself nobody waits in front of nothing.
   const answered = live.begin();
   const soon = await Promise.race([answered, new Promise<null>((f) => setTimeout(f, 900, null))]);
   if (soon === null) set({ lost: true }, true);
   const s = get();
-  const { shape } = mouse(s);
-  await Promise.all([glass.mould.open(shape), glass.mould.open(S.own([]))]);
-  glass.take(shape, false);
-  place(true);
-  glass.warm();
-  if (s.at === 'learn') glass.take(S.own([]), false);
+  const learns = s.at === 'learn';
+  const drop = S.own([]);
+  const formed = glass.mould.open(learns ? drop : mouse(s).shape).then(() => (glass.take(learns ? drop : mouse().shape, false), place(true)));
+  void glass.mould.open(learns ? mouse(s).shape : drop);
+  const light = glass.wakes(formed);
   column.warm();
   await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
   column.fit(true);
-  if (s.at === 'learn') first.begin();
-  else {
-    column.there(true);
-    column.show(true);
-  }
+  if (!learns) column.there(true), column.show(true);
   place(true);
-  glass.light.gather(0, 0, 24);
   glass.tint(tintOf(s)), (tint = tintOf(s).join());
   around(s);
-  place(true);
   desk.about(s.at);
   stage.rest();
-  if (s.at !== 'learn') say(resting(s));
-  Object.assign(window, { ready: 1 });
+  // Everything comes at once, together with the light. Only where that takes the system longer, which can be seconds the very first time,
+  // nobody waits for it: whatever can be read and pressed is there, with edges of its own, and then the light goes on.
+  await Promise.race([light, new Promise((f) => setTimeout(f, 450 - performance.now()))]);
+  if (glass.asleep) root.classList.add('dark'), void light.then(dawns);
+  glass.light.gather(0, 0, 24);
+  learns ? (word.textContent = first.says) : say(resting(s));
   void ask({ cmd: 'ready' });
+  // Two only meet once, and they do it in the light.
+  if (learns) await Promise.race([light, new Promise((f) => setTimeout(f, 6000))]), first.begin(), place(true);
+  Object.assign(window, { ready: 1 });
   live.follow(ears);
   // It has answered while the glass was made.
   if (soon === null) void answered.then(() => live.asks());
@@ -814,7 +827,7 @@ const ears: live.Ears = {
   },
   ends: () => hand.held?.told && hand.release(true),
   shows(name) {
-    if (get().at === 'learn') return;
+    if (get().at === 'learn' || first.meets) return void (later = name);
     if (picker.open) picker.go(false);
     if (name === 'settings' || name === 'news') set({ at: name, open: null, way: 'press' });
     else if (mouseOf(name)) name === get().mouse ? tabs.go('home') : pick(name);

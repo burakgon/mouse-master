@@ -2,7 +2,7 @@
 // when the word is another one the same light goes there. No ray is ever lost, so it is thin on its way and bright where it
 // comes together.
 import type { GL, Program } from './gl';
-import { program } from './gl';
+import { program, net } from './gl';
 import { EYE, SCREEN_V } from './shaders';
 import { calm } from '../kit/clock';
 import { clamp } from '../kit/spring';
@@ -170,6 +170,7 @@ export class Light {
   private step_: Program;
   private toDesk: Program;
   private toView: Program;
+  readonly programs: Program[];
   private net: { vao: WebGLVertexArrayObject; n: number };
   private state: { fb: WebGLFramebuffer; tex: WebGLTexture }[];
   private goals: { tex: WebGLTexture; at: number[]; ink: number }[];
@@ -193,19 +194,9 @@ export class Light {
   firm = 17;
   swing = 0.74;
   constructor(private gl: GL) {
-    this.step_ = program(gl, SCREEN_V, STEP_F);
-    this.toDesk = program(gl, DRAW_V(false), DRAW_F);
-    this.toView = program(gl, DRAW_V(true), DRAW_F);
+    this.programs = [this.step_, this.toDesk, this.toView] = [program(gl, SCREEN_V, STEP_F), program(gl, DRAW_V(false), DRAW_F), program(gl, DRAW_V(true), DRAW_F)];
     this.none = gl.createVertexArray()!;
-    const index = new Uint32Array((NU - 1) * (NV - 1) * 6);
-    let n = 0;
-    for (let j = 0; j < NV - 1; j++) for (let i = 0; i < NU - 1; i++) (index.set([0, 1, NU, NU, 1, NU + 1].map((k) => j * NU + i + k), n), (n += 6));
-    const vao = gl.createVertexArray()!;
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
-    gl.bindVertexArray(null);
-    this.net = { vao, n };
+    this.net = net(gl, NU, NV);
     const tex = (inner: number, w: number, h: number, format: number, type: number, soft: boolean, data: Float32Array | null = null) => {
       const t = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -251,7 +242,7 @@ export class Light {
   gather(x: number, y: number, by = 1) {
     const { gl } = this;
     const d = new Float32Array(NU * NV * 4);
-    for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) d.set([x + (i / (NU - 1) - 0.5) * by, y + (j / (NV - 1) - 0.5) * by, 0, 0], (j * NU + i) * 4);
+    for (let j = 0, n = 0; j < NV; j++) for (let i = 0; i < NU; i++, n += 4) (d[n] = x + (i / (NU - 1) - 0.5) * by), (d[n + 1] = y + (j / (NV - 1) - 0.5) * by);
     for (const s of this.state) gl.bindTexture(gl.TEXTURE_2D, s.tex), gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NU, NV, 0, gl.RGBA, gl.FLOAT, d);
     this.stir(LASTS);
   }

@@ -109,7 +109,7 @@ export interface Capabilities {
   hosts?: number | null;
   hostNamesWritable?: boolean;
   haptics?: boolean;
-  /** The names of the taps it knows, in the order of their numbers: `sharp`, `damp`, … */
+  /** The names of the taps it knows, in the order in which they are offered: `sharp`, `damp`, … */
   waveforms?: string[];
   gestures?: boolean;
   battery?: boolean;

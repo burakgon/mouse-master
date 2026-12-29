@@ -22,6 +22,28 @@ export const parts = {
     await t.is('the next time they know each other', () => get().at === 'home' && column.exists && !first.makes);
   }) },
 
+  asked: { how: { keep: null, url: 'news=1.1.0' }, run: with_(async (t) => {
+    await t.run(() => agent.tell({ event: 'show', name: 'news' }));
+    await t.is('they meet first', () => get().at === 'learn');
+    await t.go(4000);
+    await t.is('and then comes what was asked for', () => get().at === 'news' && !first.meets);
+  }) },
+
+  /** Nothing waits for the light, which the system may need seconds for the first time. Here it takes one and a half. */
+  dark: { how: { real: true, before: () => {
+    const [P, late] = [WebGL2RenderingContext.prototype, performance.now() + 1500];
+    const ask = P.getProgramParameter;
+    P.getProgramParameter = function (id, what) { return what === 0x91b1 && performance.now() < late ? false : ask.call(this, id, what); };
+  } }, async run(t) {
+    const here = await t.run(() => ({ blind: glass.blind, asleep: glass.asleep, dark: document.documentElement.classList.contains('dark'), rows: document.querySelectorAll('.col.there .row').length, word: document.querySelector('.word').textContent }));
+    // A computer that has nothing to draw with never waits.
+    if (here.blind) return;
+    if (!here.asleep || !here.dark || here.rows < 9 || here.word !== 'Desk mouse') throw new Error(`It waited: ${JSON.stringify(here)}`);
+    await t.page.click('.row[data-id=back]');
+    await t.page.waitForFunction(() => get().open === 'back');
+    await t.page.waitForFunction(() => !glass.asleep && !document.documentElement.classList.contains('dark'), null, { timeout: 30000 });
+  } },
+
   buttons: { run: with_(async (t) => {
     await t.is('what each of them does', () => /Mission Control/.test(row('gesture').textContent) && /Copy and 3 more/.test(row('pad').textContent) && /⇧⌘D/.test(row('wheel').textContent) && /Scroll sideways/.test(row('thumb').textContent));
     await t.at('.row[data-id=back]');

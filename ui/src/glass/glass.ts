@@ -1,10 +1,10 @@
 // The picture: a desk in the dark, a lamp that the hand moves, and a mouse of glass between the two.
 import { BLIND, calm, FILM, film, run } from '../kit/clock';
 import { clamp, smooth, Spring, type Feel } from '../kit/spring';
-import { nobody, program, type GL, type Program } from './gl';
+import { nobody, program, type GL, type Program, net } from './gl';
 import type { Shape } from './shape';
 import { ident, move, mul, put, turn, type M4 } from '../kit/m4';
-import { AROUND, Mould, RINGS, rollerNet, type Form, type V3 } from './form';
+import { AROUND, Mould, SOMETHING, RINGS, rollerNet, type Form, type V3 } from './form';
 import { Light } from './light';
 import { BLUR_F, BODY_F, BODY_V, DESK_F, DRIPS, FIELD, FINE, FLOW_F, LAST_F, PANES, RAY_F, RAY_V, RAYS, ROLL_V, SCREEN_V, SMALL_F, SPARK_V, SPARKS, TOP, TOP_F } from './shaders';
 
@@ -135,7 +135,7 @@ export class Glass {
   readonly hand = { x: -900, y: -900, on: new Spring(0, [9, 1]) };
   readonly knock = { x: 0, y: 0, r: 0, a: 0 };
   readonly lit = Array.from({ length: 32 }, () => new Spring(0, [14, 1]));
-  form!: Form;
+  form: Form = SOMETHING;
   private next: Form | null = null;
   night: [number, number, number] = [0.024, 0.024, 0.026];
   bloom: [number, number] = [0.16, 0.2];
@@ -146,6 +146,8 @@ export class Glass {
   /** Nothing can be drawn here, or only so slowly that nobody would want it. Everything is there without light and glass too. */
   blind = false;
   dims: () => void = () => {};
+  /** The system is still getting ready what it draws with. The first time that takes seconds, and until then nothing is drawn. */
+  asleep = true;
   constructor(readonly canvas: HTMLCanvasElement) {
     const real = BLIND ? null : canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' });
     this.blind = !real;
@@ -172,19 +174,8 @@ export class Glass {
     });
     this.mould = new Mould(gl);
     this.none = gl.createVertexArray()!;
-    // The net of the lamp's rays
-    const net = (a: number, b: number) => {
-      const index = new Uint32Array((a - 1) * (b - 1) * 6);
-      let n = 0;
-      for (let j = 0; j < b - 1; j++) for (let i = 0; i < a - 1; i++) (index.set([0, 1, a, a, 1, a + 1].map((k) => j * a + i + k), n), (n += 6));
-      const vao = gl.createVertexArray()!;
-      gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
-      gl.bindVertexArray(null);
-      return { vao, n };
-    };
-    this.rays = net(RAYS, RAYS), (this.sparks = net(SPARKS, SPARKS));
+    // The rays of the lamp, and those of the light in the glass
+    this.rays = net(gl, RAYS, RAYS), (this.sparks = net(gl, SPARKS, SPARKS));
     this.sheet = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.sheet);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, null);
@@ -231,10 +222,10 @@ export class Glass {
     this.wants = shape;
     const to = this.mould.has(shape);
     if (!to) return void this.mould.open(shape).then(() => this.wants === shape && (this.take(shape, flows, drop, pace), this.came()));
-    if (this.form && this.coming === to) return;
+    if (this.coming === to) return;
     // Little motion: the light goes out, and comes up over the other one.
-    if (calm() && this.form && flows) (flows = false), this.power.jump(0).go(1, [11, 1]);
-    if (!this.form || !flows) (this.form = to), (this.next = null), (this.flowing = false), this.shut.jump(0);
+    if (calm() && flows) (flows = false), this.power.jump(0).go(1, [11, 1]);
+    if (!flows || this.asleep) (this.form = to), (this.next = null), (this.flowing = false), this.shut.jump(0);
     else {
       if (!this.flowing) this.flows(0, this.form, true);
       (this.next = to), (this.flowing = true), (this.age = 0), (this.drop = drop), (this.pace = pace);
@@ -265,7 +256,7 @@ export class Glass {
     const [now, was] = [performance.now(), this.at];
     this.at = now;
     // The first one after a rest says nothing.
-    if (FILM || this.blind || now - was > 900) return;
+    if (FILM || this.blind || this.asleep || now - was > 900) return;
     const dt = (now - was) / 1000;
     this.late = clamp(this.late + (dt > 1 / 42 ? Math.min(8, dt * 42) : -0.6), 0, 40);
     if (this.late < 40) return;
@@ -275,7 +266,14 @@ export class Glass {
   }
   resize(w: number, h: number, dpr = Math.max(1, Math.min(2, devicePixelRatio) * this.fine)) {
     [this.w, this.h, this.dpr] = [w, h, dpr];
-    const { gl } = this;
+    if (this.asleep) return;
+    this.boarded();
+    this.dirty = true;
+    this.draw();
+  }
+  /** What it is drawn on, as large as the window is now. */
+  private boarded() {
+    const { gl, w, h, dpr } = this;
     const [W, H] = [(this.canvas.width = Math.max(2, Math.round(w * dpr))), (this.canvas.height = Math.max(2, Math.round(h * dpr)))];
     for (const b of this.boards) gl.deleteFramebuffer(b.fb), gl.deleteTexture(b.tex);
     this.boards = [1, 4, 4, 16, 16].map((k) => this.board(Math.max(1, Math.ceil(W / k)), Math.max(1, Math.ceil(H / k))));
@@ -290,8 +288,6 @@ export class Glass {
       return s;
     });
     this.many = { fb, stuff };
-    this.dirty = true;
-    this.draw();
   }
   wake = () => void run(this.step);
   /** The lamp is held here, in px. */
@@ -406,7 +402,7 @@ export class Glass {
     if (this.rings.length) busy = true;
     for (const f of this.also) if (f(dt)) busy = true;
     // The light it writes with comes from the lamp, so it goes the other way when that is moved.
-    if (this.light.step(dt, this.t, [(this.lampX.x - this.home[0]) * -this.sways, (this.lampY.x - this.home[1]) * -this.sways])) busy = true;
+    if (!this.asleep && this.light.step(dt, this.t, [(this.lampX.x - this.home[0]) * -this.sways, (this.lampY.x - this.home[1]) * -this.sways])) busy = true;
     this.dirty = true;
     if (film.last) this.draw();
     return busy;
@@ -499,22 +495,44 @@ export class Glass {
     return c;
   }
 
-  /** Everything is drawn once where nobody sees it, so that nothing has to be got ready later, while something moves. */
-  warm() {
+  /** It can be drawn from now on, and nothing has to be got ready while something moves: everything was drawn once where nobody sees it.
+      That is done bit by bit, so that the hand gets its answer meanwhile. */
+  async wakes(formed: Promise<unknown>) {
     const { gl } = this;
-    const all = [this.there, this.spark, this.painted, this.room, this.power, ...this.lit];
-    const was = all.map((s) => s.x);
-    all.forEach((s) => (s.x = 1));
-    this.rings = [{ x: 0, y: 0, r: 20, a: 1 }], (this.dirty = true);
-    this.light.step(1 / 240, 0, [0, 0]);
-    this.draw();
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-    all.forEach((s, i) => (s.x = was[i]));
-    (this.rings = []), (this.dirty = true);
+    // Whoever asks it something waits until it has done everything before that. So it is asked often, and after a while the others have a turn.
+    let since = performance.now();
+    const rest = async (now = false) => {
+      gl.getError();
+      if (FILM || (!now && performance.now() - since < 7)) return;
+      await new Promise((f) => setTimeout(f));
+      since = performance.now();
+    };
+    if (!this.blind) {
+      const programs = [...Object.values(this.prog), ...this.light.programs];
+      for (const p of programs) p.begin(), await rest();
+      if (!FILM) for (const p of programs) while (!p.done()) await rest(true);
+      await formed;
+      this.boarded();
+      const all = [this.there, this.spark, this.painted, this.room, this.power, ...this.lit];
+      this.light.step(1 / 240, 0, [0, 0]);
+      const parts = this.paints();
+      for (let more = true; more; await rest()) {
+        const was = all.map((s) => s.x);
+        all.forEach((s) => (s.x = 1)), (this.rings = [{ x: 0, y: 0, r: 20, a: 1 }]);
+        more = !parts.next().done;
+        all.forEach((s, i) => (s.x = was[i])), (this.rings = []);
+      }
+    }
+    await formed;
+    (this.asleep = false), (this.dirty = true);
   }
   draw() {
-    if (this.blind || !this.dirty || !this.many || !this.form) return;
+    if (this.blind || this.asleep || !this.dirty || !this.many) return;
     this.dirty = false;
+    for (const _ of this.paints());
+  }
+  /** Draws the picture, one part after the other. */
+  private *paints() {
     const { gl, w, h, dpr, prog: P, form: A } = this;
     const [W, H] = [this.canvas.width, this.canvas.height];
     const mid = 16;
@@ -558,6 +576,7 @@ export class Glass {
     P.top.use(), P.top.set('flat_', 2), body();
     gl.colorMask(true, true, true, true);
     gl.disable(gl.DEPTH_TEST);
+    yield;
     // Where the light of the lamp goes
     const lamp = [this.lampX.x, this.lampY.x, this.lampZ.x];
     const field = [this.px.x, this.py.x, FIELD, 0];
@@ -577,7 +596,9 @@ export class Glass {
       this.wash(to, this.caust[2], this.soft);
     };
     falls(P.ray, this.rays, 5, this.caust[0]);
+    yield;
     if (spark[3] > 0.004) falls(P.spark, this.sparks, 5, this.caust[1]);
+    yield;
     // The words, as the glass sees them
     const { wave, ink } = this.light;
     const says = { t: this.t, parts: this.parts.x * (this.light.half / 14), shimmer: this.shimmer.x, streak: 1, hues: this.hues, bold: this.bold.x, from: [this.px.x, this.py.x] as const };
@@ -586,6 +607,7 @@ export class Glass {
     gl.clearColor(0, 0, 0, 0), gl.clear(gl.COLOR_BUFFER_BIT);
     if (!this.alone) this.light.draw(null, says);
     gl.bindVertexArray(this.none);
+    yield;
     // The desk, and the glass on it
     const all = (p: Program) => {
       p.use();
@@ -595,24 +617,29 @@ export class Glass {
       p.tex('page', 10, this.sheet), p.tex('ink', 11, this.light.ink.tex), p.set('box', this.light.box), p.set('hueA', this.hues[0]), p.set('hueB', this.hues[1]);
       p.tex('caust', 8, this.caust[0].tex), p.tex('caust2', 13, this.caust[1].tex), p.set('spark', spark);
     };
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.many.fb);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.many!.fb);
     gl.viewport(0, 0, W, H);
     gl.clearColor(0, 0, 0, 1), gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (!this.alone) all(P.desk), P.desk.set('inked', 0), gl.drawArrays(gl.TRIANGLES, 0, 3);
+    yield;
     if (!this.alone) this.light.draw((p) => (p.set('pane', [w, h, dpr, this.t]), p.set('eye', [this.x.x, this.y.x, this.scale.x, this.far]), p.set('look', [this.sway.x, 0, LOOK, this.high.x])), says);
+    yield;
     if (this.there.x > 0.004) {
       gl.enable(gl.BLEND), gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       for (const p of [P.body, P.roll]) all(p), net(p), p.tex('high', 9, this.top.tex), p.tex('looks', 12, this.top.looks), p.set('flat_', 0), p.set('there', this.there.x), p.set('inked', 1), p.set('lit', lit), p.set('fill', [this.level.x, this.alone ? 0 : this.full.x, clamp(this.leans.x, -0.5, 0.5), clamp(Math.abs(this.leans.v) * 0.7, 0, 1.6)]), p.set('fillHue', this.fillHue), p.set('wet', this.wet);
       gl.enable(gl.CULL_FACE), gl.cullFace(gl.BACK);
       P.body.use(), P.body.set('mirror', 1), this.alone || body();
+      yield;
+      P.body.use();
       gl.enable(gl.DEPTH_TEST);
       gl.cullFace(gl.FRONT);
       P.body.set('mirror', 0), body();
       gl.disable(gl.CULL_FACE);
+      yield;
       P.roll.use(), P.roll.set('mirror', 0), wheels(P.roll);
       gl.disable(gl.DEPTH_TEST), gl.disable(gl.CULL_FACE);
     }
-    this.finish(W, H);
+    yield* this.finish(W, H);
     if (this.debug) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.lit4.fb), gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.caust[0].fb), gl.blitFramebuffer(0, 0, FINE, FINE, 0, 0, FINE, FINE, gl.COLOR_BUFFER_BIT, gl.NEAREST), gl.bindVertexArray(this.none), P.last.use(), P.last.tex('all', 0, this.debug === 2 ? this.top.looks : this.debug === 3 ? this.top.tex : this.caust[0].tex), P.last.set('bloom', [0, 0]), this.fill(null, W, H);
   }
   debug = 0;
@@ -635,7 +662,7 @@ export class Glass {
     p.tex('all', 0, a.tex), p.set('way', [by / a.w, 0]), this.fill(b);
     p.tex('all', 0, b.tex), p.set('way', [0, by / a.h]), this.fill(a);
   }
-  private finish(W: number, H: number) {
+  private *finish(W: number, H: number) {
     const { gl, prog: P } = this;
     gl.disable(gl.BLEND);
     const [one, a1, a2, b1, b2] = this.boards;
@@ -644,7 +671,8 @@ export class Glass {
     gl.bindVertexArray(this.none);
     const shrink = (from: Board, to: Board) => (P.small.use(), P.small.tex('all', 0, from.tex), P.small.set('px', [1 / from.w, 1 / from.h]), this.fill(to));
     shrink(one, a1), this.wash(a1, a2), shrink(a1, b1), this.wash(b1, b2);
-    P.last.use();
+    yield;
+    gl.bindVertexArray(this.none), P.last.use();
     P.last.tex('all', 0, one.tex), P.last.tex('near', 1, a1.tex), P.last.tex('wide', 2, b1.tex);
     P.last.set('night', [...this.night, 1]), P.last.set('bloom', this.bloom), P.last.set('pane', [this.w, this.h, this.dpr, this.t]), P.last.set('hue', this.hues[1]);
     P.last.set('at', new Float32Array(this.panes.flatMap((p) => [p.x, p.y, p.w, p.h]))), P.last.set('is_', new Float32Array(this.panes.flatMap((p) => [p.r, p.on, p.is, p.light])));

@@ -31,6 +31,12 @@ export interface Form {
   /** Where a button is touched. */
   spot: Map<string, V3>;
 }
+/** What there is until its form has been worked out: about as large as a mouse, and nobody sees it. */
+export const SOMETHING: Form = {
+  shape: { outline: [], back: [], parts: [] } as unknown as Shape,
+  body: { rim: Float32Array.from({ length: 128 }, (_, i) => (i % 2 ? 60 : 32) * (i % 2 ? Math.sin : Math.cos)(((i >> 1) / 64) * 2 * Math.PI)), high: 40, middle: new Map(), at: () => 24, inside: (x, y) => (x / 32) ** 2 + (y / 60) ** 2 < 1, touched: () => null },
+  pos: null!, nor: null!, marks: null!, names: [], rollers: [], spot: new Map(),
+};
 const texture = (gl: GL, w: number, h: number, inner: number, format: number, data: Float32Array | null, soft: boolean): WebGLTexture => {
   const t = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, t);
@@ -51,9 +57,8 @@ export class Mould {
     let n = 0;
     for (let j = 0; j < RINGS - 1; j++)
       for (let i = 0; i < AROUND; i++) {
-        const [a, b, c, d] = [j * AROUND + i, j * AROUND + ((i + 1) % AROUND), (j + 1) * AROUND + i, (j + 1) * AROUND + ((i + 1) % AROUND)];
-        index.set([a, c, b, b, c, d], n);
-        n += 6;
+        const [a, b] = [j * AROUND + i, j * AROUND + ((i + 1) % AROUND)];
+        (index[n++] = a), (index[n++] = a + AROUND), (index[n++] = b), (index[n++] = b), (index[n++] = a + AROUND), (index[n++] = b + AROUND);
       }
     const vao = gl.createVertexArray()!;
     gl.bindVertexArray(vao);
