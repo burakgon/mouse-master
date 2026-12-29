@@ -1,6 +1,6 @@
 //! What there is to settle between WebKit and the driver of the graphics card.
 
-use std::{env, fs};
+use std::{env, fs, path::Path};
 
 use start::outside::set_for_us;
 
@@ -24,11 +24,23 @@ pub unsafe fn draw_well() {
     }
 }
 
+/// Whether anything draws here but the processor. If not the page goes without its light, which would take many seconds to
+/// get ready and all of the computer to move. `MOUSE_MASTER_LIGHT`, 1 or 0, decides that by hand.
+pub fn has_a_card() -> bool {
+    match env::var("MOUSE_MASTER_LIGHT").as_deref() {
+        Ok("1") => return true,
+        Ok("0") => return false,
+        _ => {}
+    }
+    let mut devices = fs::read_dir("/dev/dri").into_iter().flatten().flatten();
+    devices.any(|d| d.file_name().to_string_lossy().starts_with("renderD")) || Path::new("/dev/nvidiactl").exists()
+}
+
 pub fn on_wayland() -> bool {
     env::var_os("WAYLAND_DISPLAY").is_some() && !env::var("GDK_BACKEND").is_ok_and(|b| b.starts_with("x11"))
 }
 
-fn webkit() -> (u32, u32, u32) {
+pub fn webkit() -> (u32, u32, u32) {
     use webkit2gtk::ffi::{webkit_get_major_version, webkit_get_micro_version, webkit_get_minor_version};
     // SAFETY: they return a number each, whatever else has been done.
     unsafe { (webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version()) }

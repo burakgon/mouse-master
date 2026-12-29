@@ -24,7 +24,11 @@ install -m 755 "$programs"/mouse-master{,d,ctl} "$app/usr/bin/"
 
 # What it is ------------------------------------------------------------------------------------------------------------
 cp "$linux/data/desktop/$id.desktop" "$app/usr/share/applications/"
-cp "$linux/data/metainfo/$id.metainfo.xml" "$app/usr/share/metainfo/"
+version=$(cat "$linux/../VERSION")
+date=$(sed -n "s/^## \[$version\] - //p" "$linux/../CHANGELOG.md")
+[[ -n "$date" ]] || { echo "CHANGELOG.md says nothing about $version" >&2; exit 1; }
+sed "s|<releases/>|<releases><release version=\"$version\" date=\"$date\"/></releases>|" \
+  "$linux/data/metainfo/$id.metainfo.xml" >"$app/usr/share/metainfo/$id.metainfo.xml"
 for icon in "$linux"/data/icons/*.png; do
   size=$(basename "$icon" .png)
   install -D -m 644 "$icon" "$app/usr/share/icons/hicolor/${size}x$size/apps/$id.png"

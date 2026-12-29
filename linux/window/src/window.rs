@@ -17,7 +17,10 @@ use tauri::{
     AppHandle, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, webview::Color,
 };
 
-use crate::{graphics::on_wayland, title};
+use crate::{
+    graphics::{has_a_card, on_wayland, webkit},
+    title,
+};
 
 /// The ground of the page, `--night` in ui/src/style.css: it is seen until the page is there.
 const NIGHT: Color = Color(11, 11, 11, 255);
@@ -28,7 +31,8 @@ static SHOW: Mutex<Option<String>> = Mutex::new(None);
 pub fn open(app: &AppHandle, show: Option<String>) -> tauri::Result<WebviewWindow> {
     *SHOW.lock().unwrap() = show;
     let (size, maximized) = last_time();
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+    let page = if has_a_card() { "index.html" } else { "index.html?blind" };
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(page.into()))
         .title("Mouse Master")
         .inner_size(size.width, size.height)
         .min_inner_size(640.0, 600.0)
@@ -92,7 +96,17 @@ fn plays_sound() -> bool {
 
 /// The page is there, and hears what it is told.
 pub fn is_ready(window: &WebviewWindow) {
-    eprintln!("The page is there after {} ms.", since_the_start().as_millis());
+    let (major, minor, micro) = webkit();
+    let paths = env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+    let whose = if env::split_paths(&paths).any(|p| p.starts_with(start::while_it_runs())) {
+        "from the file"
+    } else {
+        "of this system"
+    };
+    eprintln!(
+        "The page is there after {} ms, with WebKit {major}.{minor}.{micro} {whose}.",
+        since_the_start().as_millis()
+    );
     if let Some(name) = SHOW.lock().unwrap().take() {
         tell(window, &[json!({ "event": "show", "name": name })]);
     }
@@ -169,9 +183,7 @@ fn since_the_start() -> Duration {
 // How large it was the last time ---------------------------------------------------------------------------------------------------------
 
 fn kept() -> Option<PathBuf> {
-    let state = env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
-    let state = state.or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".local/state")))?;
-    Some(state.join("mouse-master/window"))
+    Some(start::settle::Places::new()?.window())
 }
 
 fn last_time() -> (LogicalSize<f64>, bool) {

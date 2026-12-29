@@ -23,6 +23,8 @@ pub const SERVICE: &str = "io.github.burakgon.MouseMaster.Daemon";
 pub struct Places {
     data: PathBuf,
     config: PathBuf,
+    /// What isn't worth keeping without the program: how large the window was, and which mice there have been.
+    state: PathBuf,
     /// Programs that are started by their names.
     bin: PathBuf,
 }
@@ -30,10 +32,13 @@ pub struct Places {
 impl Places {
     pub fn new() -> Option<Places> {
         let home = PathBuf::from(env::var_os("HOME")?);
-        let config = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+        let chosen = |name: &str, usual: &str| {
+            env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(usual))
+        };
         Some(Places {
             data: data()?,
-            config: config.unwrap_or_else(|| home.join(".config")),
+            config: chosen("XDG_CONFIG_HOME", ".config"),
+            state: chosen("XDG_STATE_HOME", ".local/state").join("mouse-master"),
             bin: home.join(".local/bin"),
         })
     }
@@ -41,6 +46,10 @@ impl Places {
     /// Where the file itself goes.
     pub fn file(&self) -> PathBuf {
         self.bin.join("mouse-master")
+    }
+    /// How large the window was.
+    pub fn window(&self) -> PathBuf {
+        self.state.join("window")
     }
     fn tool(&self) -> PathBuf {
         self.bin.join("mouse-masterctl")
@@ -228,9 +237,11 @@ pub fn remove(places: &Places, bus: Option<&Connection>) -> Result<(), String> {
     for file in entries.iter().chain(&icons) {
         let _ = fs::remove_file(file);
     }
-    let _ = fs::remove_dir_all(places.data.join("mouse-master"));
-    let _ = fs::remove_dir_all(crate::while_it_runs());
+    // Whatever still runs may write there until it has stopped.
     stop(bus);
+    for dir in [places.data.join("mouse-master"), places.state.clone(), crate::while_it_runs()] {
+        let _ = fs::remove_dir_all(dir);
+    }
     // Folders that nobody needs any more.
     for file in entries.iter().chain(&icons).filter(|f| f.starts_with(&places.data)) {
         for dir in file.ancestors().skip(1).take_while(|d| *d != places.data) {
