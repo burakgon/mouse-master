@@ -8,7 +8,7 @@ mod graphics;
 mod title;
 mod window;
 
-use std::{fs, os::fd::BorrowedFd, sync::Arc};
+use std::sync::Arc;
 
 use gtk::glib;
 use serde_json::{Value, json};
@@ -19,7 +19,6 @@ use crate::agent::Agent;
 fn main() {
     // SAFETY: nothing else runs yet.
     unsafe { graphics::draw_well() };
-    keep_to_itself();
     // What the desktop finds the entry in the menu by, with its name and its icon: the class of the window on X11, and
     // the id of the app on Wayland.
     glib::set_prgname(Some(start::ID));
@@ -37,18 +36,6 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("no window can be opened here");
-}
-
-/// The file stays mounted until nobody has a certain pipe open any more. Programs that are started from here, and may
-/// stay longer, don't get it.
-fn keep_to_itself() {
-    let Ok(open) = fs::read_dir("/proc/self/fd") else { return };
-    let open: Vec<i32> =
-        open.flatten().filter_map(|f| f.file_name().to_str()?.parse().ok()).filter(|fd| *fd > 2).collect();
-    for fd in open {
-        // SAFETY: at worst it is the one the folder was read with, which is closed by now. That is only an error.
-        let _ = rustix::io::fcntl_setfd(unsafe { BorrowedFd::borrow_raw(fd) }, rustix::io::FdFlags::CLOEXEC);
-    }
 }
 
 /// Everything the page asks for: a `Request` or a `HostRequest` of `contract/types.ts`. The answer is a `Reply`.
@@ -75,7 +62,11 @@ async fn say(request: Value, window: WebviewWindow, agent: State<'_, Arc<Agent>>
             None => done(Err("It has no icon.".into())),
         },
         "pick" => told(files::pick(&window, &text("name")).await),
-        "save" => done(files::save(&window, &text("name"), &text("text")).await),
+        // Whoever has changed their mind isn't told that something is saved.
+        "save" => match files::save(&window, &text("name"), &text("text")).await {
+            Ok(saved) => json!({ "ok": saved }),
+            Err(e) => done(Err(e)),
+        },
         "open" => match files::open(&window).await {
             Ok(text) => told(text),
             Err(e) => done(Err(e)),

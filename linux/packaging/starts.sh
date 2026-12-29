@@ -7,8 +7,8 @@
 #   packaging/starts.sh systems          only makes the systems, which takes longest and can be done before
 #
 # NEWER: a later version with its signature beside it (NEWER.sig), both as packaging/updates.sh makes them. FILE has to
-# find it and to become it: by itself on Ubuntu, where no window is open, and on the others because somebody asks for it
-# in an open window.
+# find it and to become it: on some by itself, where no window is open, and on the others because somebody asks for it in
+# an open window. Both ways are tried with the WebKit from the file and with that of the system.
 # SYSTEMS="fedora archlinux" only tries these. PICTURES=folder keeps what was seen. CPUS=8 is for all of them together.
 set -euo pipefail
 
@@ -53,6 +53,15 @@ service() { systemctl --user "$@" mouse-master.service; }
 # Whatever the window may ask the service for.
 say() { busctl --user call $id.Daemon /io/github/burakgon/MouseMaster/Daemon $id.Daemon2 Say s "{\"cmd\":\"$1\"}"; }
 runs() { [[ $("$home" --version) == "mouse-master $1" && $(systemctl --user show -P MainPID mouse-master) != 0 && $(say state) == *"\\\"agentVersion\\\":\\\"$1\\\""* ]]; }
+# Whoever has the libraries that come along, and isn't the window or its WebKit. Other programs don't run with them.
+strangers() {
+  local process
+  for process in /proc/[0-9]*; do
+    grep -qsz '^LD_LIBRARY_PATH=.*mouse-master' "$process/environ" || continue
+    [[ $(readlink "$process/exe") == /tmp/.mount_* ]] || tr '\0' ' ' <"$process/cmdline"
+  done
+  systemctl --user show-environment | grep '^LD_LIBRARY_PATH=' || true
+}
 # Answers one question like GitHub does, about the newer version.
 serve() {
   local path file line
@@ -118,7 +127,7 @@ inside() {
 
   if [[ -n $newer ]]; then
     begun=$SECONDS
-    if [[ $system == ubuntu* ]]; then
+    if [[ $system == ubuntu:22.04 || $system == fedora ]]; then
       pkill -f /usr/bin/mouse-master
       within 90 runs "$newer" || fail "It doesn't become $newer by itself"
       ok "it is $newer after $((SECONDS - begun)) s, by itself"
@@ -133,6 +142,7 @@ inside() {
     is_open || fail "There are $(windows) windows of $newer"
     ok "and so is the window"
   fi
+  [[ -z $(strangers) ]] || fail "It hands its libraries on: $(strangers)"
 
   # The graphics of a new system with the WebKit from the file: that is what goes wrong first. Without a graphics card it
   # takes long, so it is done once, and in a small window.
@@ -175,7 +185,7 @@ system() {
   case $1 in
     ubuntu*) echo "RUN export DEBIAN_FRONTEND=noninteractive && apt-get update -q && apt-get install -y -q --no-install-recommends \
       systemd systemd-sysv dbus-user-session libpam-systemd fuse3 xvfb x11-utils imagemagick openbox libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri libgbm1 fonts-dejavu-core" ;;
-    fedora*) echo "RUN dnf install -y -q --setopt=install_weak_deps=False systemd systemd-pam dbus-broker fuse3 xorg-x11-server-Xvfb xwininfo ImageMagick openbox \
+    fedora*) echo "RUN dnf install -y -q --setopt=install_weak_deps=False systemd systemd-pam dbus-broker procps-ng fuse3 xorg-x11-server-Xvfb xwininfo ImageMagick openbox \
       mesa-dri-drivers mesa-libEGL mesa-libGL mesa-libgbm google-noto-sans-fonts gtk3 webkit2gtk4.1" ;;
     arch*) echo "RUN pacman -Syu --noconfirm --needed systemd dbus-broker-units fuse3 xorg-server-xvfb xorg-xwininfo imagemagick openbox mesa noto-fonts gtk3 webkit2gtk-4.1" ;;
   esac

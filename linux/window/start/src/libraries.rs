@@ -38,8 +38,9 @@ pub fn window(inside: &Path) -> io::Result<Command> {
     let before = env::var_os("LD_LIBRARY_PATH");
     let paths = [missing].into_iter().chain(before.iter().flat_map(env::split_paths));
     window.env("LD_LIBRARY_PATH", env::join_paths(paths).map_err(io::Error::other)?);
-    // From there WebKit finds its other programs, see packaging/appimage.sh.
-    window.current_dir(usr);
+    // From there WebKit finds its other programs, see packaging/appimage.sh. It isn't inside of the file: whoever is
+    // started from here would keep that mounted.
+    window.current_dir(crate::while_it_runs());
     Ok(window)
 }
 
@@ -69,16 +70,16 @@ fn theirs() -> Option<(u32, u32)> {
     }
 }
 
-/// A folder with a link to each library that this computer doesn't have. There is one window at a time, so it is always
-/// the same.
+/// A folder with a link to each library that this computer doesn't have, and to what these bring along. There is one
+/// window at a time, so it is always the same.
 fn missing(usr: &Path) -> io::Result<PathBuf> {
     let links = crate::while_it_runs().join("lib");
     let _ = fs::remove_dir_all(&links);
     fs::create_dir_all(&links)?;
     for library in fs::read_dir(usr.join("lib"))?.flatten() {
-        let name = library.file_name();
-        if library.path().is_file() && (WEBKIT.iter().any(|w| name == *w) || !loads(&name)) {
-            symlink(library.path(), links.join(name))?;
+        let (path, name) = (library.path(), library.file_name());
+        if path.is_dir() || WEBKIT.iter().any(|w| name == *w) || !loads(&name) {
+            symlink(path, links.join(name))?;
         }
     }
     Ok(links)

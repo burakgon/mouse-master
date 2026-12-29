@@ -1,10 +1,10 @@
 //! Files that somebody chooses, in the way that every program of this desktop asks for them: through its portal. Where
 //! there is none, GTK asks.
 
-use std::{cell::Cell, collections::HashMap, fs, path::PathBuf, rc::Rc};
+use std::{cell::Cell, collections::HashMap, env, fs, path::PathBuf, rc::Rc};
 
 use futures_util::StreamExt;
-use gtk::{gio, prelude::*};
+use gtk::{gio, glib, prelude::*};
 use tauri::WebviewWindow;
 use tokio::sync::oneshot;
 use zbus::{
@@ -23,12 +23,10 @@ pub async fn pick(window: &WebviewWindow, what: &str) -> Option<String> {
     Some(choose(window, title, None).await?.to_string_lossy().into_owned())
 }
 
-/// Nothing is written if nobody has chosen a place, which isn't a mistake.
-pub async fn save(window: &WebviewWindow, name: &str, text: &str) -> Result<(), String> {
-    match choose(window, "Save", Some(name)).await {
-        Some(file) => fs::write(file, text).map_err(|e| format!("It can’t be written there: {e}.")),
-        None => Ok(()),
-    }
+/// `false`: nobody has chosen a place, which isn't a mistake.
+pub async fn save(window: &WebviewWindow, name: &str, text: &str) -> Result<bool, String> {
+    let Some(file) = choose(window, "Save", Some(name)).await else { return Ok(false) };
+    fs::write(file, text).map(|()| true).map_err(|e| format!("It can’t be written there: {e}."))
 }
 
 pub async fn open(window: &WebviewWindow) -> Result<Option<String>, String> {
@@ -85,6 +83,9 @@ async fn through_gtk(window: &WebviewWindow, title: &'static str, name: Option<S
         asks.add_buttons(&[("Cancel", gtk::ResponseType::Cancel), (does, gtk::ResponseType::Accept)]);
         asks.set_modal(true);
         asks.set_do_overwrite_confirmation(true);
+        // It would begin where this runs, and nobody keeps anything there.
+        asks.set_current_folder(glib::home_dir());
+        let _ = env::current_dir().map(|here| asks.remove_shortcut_folder(here));
         if let Some(name) = name {
             asks.set_current_name(&name);
         }
