@@ -149,13 +149,38 @@ jobs:
           path: linux/build/Mouse-Master-x86_64.AppImage
           if-no-files-found: error
           compression-level: 0
-      # As somebody opens it who has just downloaded it, on systems that have never seen it. The Ubuntu around them would only let
-      # its own fusermount3 mount a file.
-      - run: |
-          sudo apparmor_parser -R /etc/apparmor.d/fusermount3 || true
-          linux/packaging/starts.sh linux/build/Mouse-Master-x86_64.AppImage
       - uses: actions/cache/save@v6
         if: always() && steps.kept.outputs.cache-hit != 'true'
         with:
           path: linux/build/cache
           key: ${{ steps.kept.outputs.cache-primary-key }}
+
+  # As somebody opens it who has just downloaded it, on systems that have never seen it. Those take longer to make than
+  # anything that is done with them, so they are made on a computer of their own while the file is.
+  opens:
+    name: Linux, the file opens
+    needs: touched
+    if: needs.touched.outputs.file == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: linux/packaging/starts.sh systems
+      - name: Fetch the file as soon as it is there
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+        run: |
+          until gh run download "$RUN" --name linux --dir file 2>/dev/null; do
+            made=$(gh run view "$RUN" --json jobs --jq '.jobs[] | select(.name == "Linux, the file").conclusion')
+            [[ $made != failure && $made != cancelled ]] || { echo "There is no file"; exit 1; }
+            sleep 2
+          done
+          chmod +x file/*
+      # The Ubuntu around them would only let its own fusermount3 mount a file.
+      - run: |
+          sudo apparmor_parser -R /etc/apparmor.d/fusermount3 || true
+          linux/packaging/starts.sh file/Mouse-Master-x86_64.AppImage

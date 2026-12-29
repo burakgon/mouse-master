@@ -88,8 +88,6 @@ mkdir -p "$cache/home" "$linux/build"
 # The file is for the computers most people have. Tests are as good on any other, and much quicker on its own kind.
 kind=linux/amd64
 [[ $what == test && $(uname -m) =~ ^(arm64|aarch64)$ ]] && kind=linux/arm64
-# GitHub opens the file on four systems afterwards. They come from the net, and are made meanwhile.
-[[ -z ${CI:-} || $what != file ]] || "$linux/packaging/starts.sh" systems >/dev/null 2>&1 &
 image=mouse-master-build:$(cksum <"$linux/packaging/Dockerfile" | cut -d ' ' -f 1)-${kind#linux/}
 
 if ! docker image inspect "$image" >/dev/null 2>&1; then
