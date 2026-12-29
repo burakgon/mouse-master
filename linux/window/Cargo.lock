@@ -1679,6 +1679,9 @@ dependencies = [
 [[package]]
 name = "mouse-master-update"
 version = "2.0.0"
+dependencies = [
+ "rustix",
+]
 
 [[package]]
 name = "mouse-master-window"

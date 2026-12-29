@@ -839,6 +839,7 @@ version = "2.0.0"
 dependencies = [
  "minisign",
  "minisign-verify",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

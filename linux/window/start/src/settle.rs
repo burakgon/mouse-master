@@ -198,7 +198,8 @@ fn start(places: &Places, bus: Option<&Connection>, first: bool) -> bool {
     }
     if has_systemd() {
         systemctl(&["reset-failed", UNIT]);
-        return systemctl(&["restart", UNIT]);
+        // A window that is open may have asked for it meanwhile. That one is the new one already.
+        return systemctl(&["start", UNIT]);
     }
     let mut service = outside::command(places.service());
     let Ok(_) = std::os::unix::process::CommandExt::process_group(quiet(&mut service), 0).spawn() else { return false };

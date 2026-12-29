@@ -40,11 +40,8 @@ pub fn note(file: Option<&Path>) -> io::Result<()> {
 }
 
 fn may_write(dir: &Path) -> bool {
-    // There is no question that would answer this better than trying it.
-    let probe = dir.join(format!(".mouse-master.{}", std::process::id()));
-    let made = fs::File::create(&probe).is_ok();
-    let _ = fs::remove_file(probe);
-    made
+    use rustix::fs::{Access, access};
+    access(dir, Access::WRITE_OK | Access::EXEC_OK).is_ok()
 }
 
 /// Whatever happens meanwhile, the old one or the new one is there, and whole.

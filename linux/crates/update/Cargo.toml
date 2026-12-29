@@ -16,6 +16,7 @@ fetch = ["dep:minisign-verify", "dep:serde", "dep:serde_json", "dep:ureq"]
 
 [dependencies]
 minisign-verify = { version = "0.2", optional = true }
+rustix = { version = "1", features = ["fs"] }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
