@@ -44,7 +44,8 @@ pub async fn icon(window: &WebviewWindow, id: String) -> Option<String> {
         on_main(window, move || {
             let theme = gtk::IconTheme::default()?;
             let name = [".png", ".svg", ".xpm"].iter().find_map(|e| named.strip_suffix(e)).unwrap_or(&named);
-            theme.lookup_icon(name, SIZE, gtk::IconLookupFlags::empty())?.filename()
+            // The page draws those by itself, whether GTK could or not.
+            theme.lookup_icon(name, SIZE, gtk::IconLookupFlags::FORCE_SVG)?.filename()
         })
         .await??
     };
