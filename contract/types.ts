@@ -19,7 +19,7 @@ export interface AgentState {
   update?: Update | null;
   /** The version that was here before, for as long as nobody has looked at what is new since. */
   news?: string | null;
-  /** The ids in actions.json that work here. Not there: all that this system has. */
+  /** The ids in actions.json that work here, and `text` where it can type. Not there: all that this system has. */
   actions?: string[];
   /** It opens at login. The host puts that in on a Mac. */
   start?: boolean;
