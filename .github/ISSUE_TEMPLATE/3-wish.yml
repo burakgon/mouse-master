@@ -1,0 +1,10 @@
+name: A wish
+description: Something Mouse Master should be able to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: wish
+    attributes:
+      label: What would you like to do, and what for?
+    validations:
+      required: true

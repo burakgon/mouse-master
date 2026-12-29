@@ -1,0 +1,44 @@
+name: A mouse
+description: Tell us how yours gets along with Mouse Master, well or not
+labels: [device]
+body:
+  - type: input
+    id: mouse
+    attributes:
+      label: Which mouse is it?
+      placeholder: "MX Anywhere 3S"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How is it connected?
+      multiple: true
+      options: [Cable, Bluetooth, Its own receiver, Logi Bolt, Unifying, Lightspeed]
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: To what?
+      multiple: true
+      options: [macOS, Linux]
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      options:
+        - label: It is there, with the right name
+        - label: Every button can be pressed and shows up in the window
+        - label: Buttons do what they are set to
+        - label: Hold and move
+        - label: Pointer speed
+        - label: Scrolling
+        - label: Battery
+        - label: What only some have (free wheel, thumb wheel, several computers, haptics)
+  - type: textarea
+    id: notes
+    attributes:
+      label: What doesn't, or what is missing?

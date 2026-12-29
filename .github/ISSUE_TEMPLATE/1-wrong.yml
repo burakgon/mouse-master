@@ -1,0 +1,39 @@
+name: Something is wrong
+description: It doesn't do what it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: mouse
+    attributes:
+      label: Which mouse, and how is it connected?
+      placeholder: "Razer Viper V3 Pro, with its receiver"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: On which system?
+      options: [macOS, "Linux: KDE Plasma", "Linux: GNOME", "Linux: Hyprland", "Linux: Sway", "Linux: another desktop"]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Which version of it, and of Mouse Master?
+      description: Settings, Mouse Master shows its own.
+      placeholder: "macOS 27.3, Mouse Master 2.0.0"
+  - type: textarea
+    id: info
+    attributes:
+      label: What Mouse Master says about itself
+      description: |
+        Not needed, but it helps a lot. Look through it before you send it: the names of your computers may be in it.
+        On a Mac: `"/Applications/Mouse Master.app/Contents/Helpers/mmctl" status`
+        On Linux: `mouse-masterctl doctor`
+      render: text
