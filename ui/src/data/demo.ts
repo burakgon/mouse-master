@@ -42,7 +42,7 @@ const icon = (id: string) => {
   return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect x="10" y="10" width="108" height="108" rx="26" fill="${colour}"/><text x="64" y="87" font-family="-apple-system,Inter,sans-serif" font-weight="700" font-size="64" text-anchor="middle" fill="#fff">${name[0]}</text></svg>`)}`;
 };
 
-/** `?mice=none`, or the ids of some; `?locked`, `?paused`, `?ready`, `?news`, `?far`: how it is at the beginning. */
+/** `?mice=none`, or the ids of some; `?locked`, `?paused`, `?ready`, `?news`, `?far`: how it is at the beginning. `?late`: it only answers after `agent.comes()`. */
 export function begin(tell: (m: Message) => void): (r: Request | HostRequest) => Promise<Reply> {
   const which = asks.get('mice');
   const devices = structuredClone(MICE.filter((d) => !which || which.split(',').includes(d.id)));
@@ -67,10 +67,13 @@ export function begin(tell: (m: Message) => void): (r: Request | HostRequest) =>
   };
   /** Everything it was ever asked for. */
   const asked: (Request | HostRequest)[] = [];
-  Object.assign(window, { agent: { state, push, tell, asked } });
+  let comes = () => {};
+  const here = asks.has('late') ? new Promise<void>((f) => (comes = f)) : null;
+  Object.assign(window, { agent: { state, push, tell, asked, comes: () => comes() } });
   return async (r) => {
     if (r.cmd !== 'state') asked.push(r);
     const ok: Reply = { ok: true };
+    if (r.cmd === 'hello' || r.cmd === 'state') await here;
     switch (r.cmd) {
       case 'hello': case 'state': return { ok: true, state: structuredClone(state) };
       case 'set-device-config': (state.config.devices[r.device] = structuredClone(r.deviceConfig)), obeys(r.device); break;

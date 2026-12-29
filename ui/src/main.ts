@@ -761,12 +761,13 @@ function dawns() {
   stage.again();
 }
 async function begins() {
-  // The agent says at once which mice there are. If it is only starting itself nobody waits in front of nothing.
+  // The agent says at once which mice there are. If it is only starting itself nobody waits in front of nothing, and the first word of all
+  // needs nobody else.
+  const learns = get().at === 'learn';
   const answered = live.begin();
-  const soon = await Promise.race([answered, new Promise<null>((f) => setTimeout(f, 900, null))]);
-  if (soon === null) set({ lost: true }, true);
+  const soon = await Promise.race([answered, new Promise<null>((f) => setTimeout(f, learns ? 60 : 900, null))]);
+  if (soon === null && !learns) set({ lost: true }, true);
   const s = get();
-  const learns = s.at === 'learn';
   const drop = S.own([]);
   const formed = glass.mould.open(learns ? drop : mouse(s).shape).then(() => (glass.take(learns ? drop : mouse().shape, false), place(true)));
   void glass.mould.open(learns ? mouse(s).shape : drop);

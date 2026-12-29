@@ -38,13 +38,16 @@ export class First {
     const step = (ms: number, f: () => void) => this.waits.push(after(ms, f));
     step(1500, () => this.fall());
     // What it wrote goes into the glass, and lives there from now on.
-    step(2150, () => {
-      g.spark.go(0.9);
+    // Whatever works behind the window may only be starting itself, the first time.
+    let waits = 20;
+    const meets = () => {
       if (mouse().id) return this.knows();
+      if (!get().version && !get().lost && waits--) return step(200, meets);
       this.makes = this.meets = false;
       set({ at: 'home' });
       this.ready(false);
-    });
+    };
+    step(2150, () => (g.spark.go(0.9), meets()));
   }
   /** The drop. */
   private fall() {

@@ -22,6 +22,13 @@ export const parts = {
     await t.is('the next time they know each other', () => get().at === 'home' && column.exists && !first.makes);
   }) },
 
+  /** The first time, what works behind the window is only starting itself. */
+  late: { how: { keep: null, url: 'late' }, run: with_(async (t) => {
+    await t.is('it says hello before anybody has answered', () => get().at === 'learn' && stage.word === 'Hello' && !get().version);
+    await t.run(() => agent.comes());
+    await t.is('and then who it is', () => get().at === 'home' && stage.word === 'Desk mouse' && column.ids().length === 9);
+  }) },
+
   asked: { how: { keep: null, url: 'news=1.1.0' }, run: with_(async (t) => {
     await t.run(() => agent.tell({ event: 'show', name: 'news' }));
     await t.is('they meet first', () => get().at === 'learn');

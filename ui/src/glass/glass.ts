@@ -522,6 +522,24 @@ export class Glass {
         more = !parts.next().done;
         all.forEach((s, i) => (s.x = was[i])), (this.rings = []);
       }
+      // Where a whole picture takes long it is coarser from the beginning, and where that doesn't help nobody would want to see it move.
+      const takes = async () => {
+        let ms = Infinity;
+        for (let i = 0; i < 3 && ms > 40; i++) {
+          await rest(true);
+          const from = performance.now();
+          for (const _ of this.paints());
+          // Only somebody who wants to see something of it waits until it is really there.
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+          ms = Math.min(ms, performance.now() - from);
+        }
+        return ms;
+      };
+      if (!FILM && (await takes()) > 40) {
+        this.fine = 0.6;
+        this.resize(this.w, this.h), this.boarded();
+        if ((await takes()) > 1000 / 12) (this.blind = true), this.dims();
+      }
     }
     await formed;
     (this.asleep = false), (this.dirty = true);
