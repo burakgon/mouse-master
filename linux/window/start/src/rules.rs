@@ -33,7 +33,7 @@ udevadm settle --timeout=5";
 pub fn allow() -> Result<(), String> {
     let put =
         "set -e\numask 022\nmkdir -p \"${0%/*}\"\ncat > \"$0.new\"\nmv \"$0.new\" \"$0\"\nset +e\nmodprobe uinput";
-    as_root(&format!("{put}\n{BEFORE}\n{AGAIN}\nexit 0"), RULES)
+    as_root(&format!("{put}\n{BEFORE}\n{AGAIN}\nexit 0"), RULES, "sudo ~/.local/bin/mouse-master --allow")
 }
 
 /// Whether there is something that `forbid` would take away.
@@ -42,10 +42,12 @@ pub fn are_there() -> bool {
 }
 
 pub fn forbid() -> Result<(), String> {
-    as_root(&format!("rm -f \"$0\" || exit 1\n{BEFORE}\n{AGAIN}\nexit 0"), "")
+    // By then the program is gone.
+    as_root(&format!("rm -f \"$0\" || exit 1\n{BEFORE}\n{AGAIN}\nexit 0"), "", &format!("sudo rm {PLACE}"))
 }
 
-fn as_root(script: &str, input: &str) -> Result<(), String> {
+/// `by_hand`: what somebody can do where nobody asks for a password.
+fn as_root(script: &str, input: &str, by_hand: &str) -> Result<(), String> {
     let shell = |mut command: std::process::Command| {
         command.args(["-c", script, PLACE]);
         command
@@ -62,7 +64,7 @@ fn as_root(script: &str, input: &str) -> Result<(), String> {
     } else if has("sudo") && std::io::stdin().is_terminal() {
         asks("sudo")
     } else {
-        return Err("This system can’t ask for a password. Run “sudo mouse-master --allow” in a terminal.".into());
+        return Err(format!("This system can’t ask for a password. Run “{by_hand}” in a terminal."));
     };
     let failed = |e: std::io::Error| format!("The system can’t be asked: {e}.");
     let mut child =
