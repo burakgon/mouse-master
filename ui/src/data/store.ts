@@ -89,7 +89,6 @@ const read = (): Partial<State> => {
 let state: State = { ...first, ...read() };
 if (!state.met) state = { ...state, at: 'learn' };
 const heard = new Set<(s: State, was: State) => void>();
-let later = 0;
 export const get = () => state;
 /** `quiet`: nobody has seen anything yet, so nobody has to be told. */
 export function set(p: Partial<State>, quiet = false) {
@@ -101,14 +100,13 @@ export function set(p: Partial<State>, quiet = false) {
   if (!Object.keys(p).some((k) => !Object.is(p[k as keyof State], was[k as keyof State]))) return;
   state = { ...state, ...p };
   if (!quiet) for (const f of [...heard]) f(state, was);
-  clearTimeout(later);
-  later = window.setTimeout(() => {
-    try {
-      localStorage.setItem(KEEP, JSON.stringify(Object.fromEntries(KEPT.map((k) => [k, state[k]]))));
-    } catch {
-      // Then nothing is kept.
-    }
-  }, 300);
+  // At once, because the window may be closed a moment later. It happens rarely.
+  if (KEPT.every((k) => state[k] === was[k])) return;
+  try {
+    localStorage.setItem(KEEP, JSON.stringify(Object.fromEntries(KEPT.map((k) => [k, state[k]]))));
+  } catch {
+    // Then nothing is kept.
+  }
 }
 export const listen = (f: (s: State, was: State) => void) => (heard.add(f), () => void heard.delete(f));
 /** The two meet once more. */

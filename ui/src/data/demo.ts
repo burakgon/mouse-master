@@ -86,6 +86,8 @@ export function begin(tell: (m: Message) => void): (r: Request | HostRequest) =>
       case 'allow': state.permissions[r.name] = true; break;
       case 'check-updates': return { ok: true, text: 'This is the newest' };
       case 'seen-news': state.news = null; break;
+      // The app was opened to show something.
+      case 'ready': if (asks.has('show')) tell({ event: 'show', name: asks.get('show')! }); return ok;
       case 'set-start': state.start = r.flag; break;
       case 'apps': return { ok: true, text: JSON.stringify(infos) };
       case 'icon': return { ok: true, text: icon(r.name) };

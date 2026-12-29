@@ -29,11 +29,13 @@ export const parts = {
     await t.is('and then who it is', () => get().at === 'home' && stage.word === 'Desk mouse' && column.ids().length === 9);
   }) },
 
-  asked: { how: { keep: null, url: 'news=1.1.0' }, run: with_(async (t) => {
-    await t.run(() => agent.tell({ event: 'show', name: 'news' }));
+  asked: { how: { keep: null, url: 'news=1.1.0&show=news' }, run: with_(async (t) => {
     await t.is('they meet first', () => get().at === 'learn');
     await t.go(4000);
     await t.is('and then comes what was asked for', () => get().at === 'news' && !first.meets);
+    await t.page.reload();
+    await t.page.waitForFunction(() => window.ready);
+    await t.is('and the next time at once', () => get().at === 'news');
   }) },
 
   /** Nothing waits for the light, which the system may need seconds for the first time. Here it takes one and a half, and nothing is painted. */

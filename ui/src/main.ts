@@ -787,11 +787,12 @@ async function begins() {
   if (glass.asleep) root.classList.add('dark'), void light.then(dawns);
   glass.light.gather(0, 0, 24);
   learns ? (word.textContent = first.says) : say(resting(s));
+  // What it is to show may be the answer to that.
+  live.follow(ears);
   void ask({ cmd: 'ready' });
   // Two only meet once, and they do it in the light.
   if (learns) await Promise.race([light, new Promise((f) => setTimeout(f, 6000))]), first.begin(), place(true);
   Object.assign(window, { ready: 1 });
-  live.follow(ears);
   // It has answered while the glass was made.
   if (soon === null) void answered.then(() => live.asks());
   // The others are made while nobody waits for them.
