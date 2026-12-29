@@ -1,17 +1,24 @@
-# Mouse Master: give the logged-in user access to Logitech HID++ devices and to
-# uinput, so the user service can configure devices and inject input without
-# running as root. `uaccess` grants access to the user of the active seat only.
+# Mouse Master: whoever sits at the computer may hear every mouse, set up those
+# that speak HID++, and press keys and buttons. So the service needs no root.
+# `uaccess` gives a device to the user of the active session only.
 
 ACTION=="remove", GOTO="mouse_master_end"
 
-# Logitech receivers and devices connected over USB
+# HID++: mice and receivers of Logitech by cable, one receiver that Lenovo sells, and Bluetooth
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", TAG+="uaccess"
-# Lenovo branded Logitech nano receiver
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="17ef", ATTRS{idProduct}=="6042", TAG+="uaccess"
-# Logitech devices connected over Bluetooth
 SUBSYSTEM=="hidraw", KERNELS=="0005:046D:*", TAG+="uaccess"
 
-# Virtual input devices for actions, gestures and scrolling
+# What mice of every make say, and nothing that keyboards or touchpads say
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", ENV{ID_INPUT_KEYBOARD}!="1", ENV{ID_INPUT_TOUCHPAD}!="1", TAG+="uaccess"
+
+# Keys, buttons, and the copy through which a mouse is passed on
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+
+# A copy has the resolution of its mouse, which 70-mouse.rules looks up for real ones only
+KERNEL=="event*", KERNELS=="input*", ATTRS{phys}=="mouse-master/usb", \
+        IMPORT{builtin}="hwdb 'mouse:usb:v$attr{id/vendor}p$attr{id/product}:name:$attr{name}:'"
+KERNEL=="event*", KERNELS=="input*", ATTRS{phys}=="mouse-master/bluetooth", \
+        IMPORT{builtin}="hwdb 'mouse:bluetooth:v$attr{id/vendor}p$attr{id/product}:name:$attr{name}:'"
 
 LABEL="mouse_master_end"
