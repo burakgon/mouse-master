@@ -3,6 +3,7 @@
 import type { AgentState, Config, DeviceConfig, General, HardwareState, Keys } from '../../../contract/types';
 import { hear, say } from '../host';
 import { here } from './acts';
+import { newsFor } from './changes';
 import { seen, type Mouse } from './mice';
 import { general, get, out, set, type State } from './store';
 
@@ -38,8 +39,10 @@ function take(a: AgentState, quiet = false) {
   ({ config } = a);
   here.works = a.actions ? new Set(a.actions) : null;
   const { permissions: may } = a;
+  const news = a.news && newsFor(a.os ?? s.os, a.news).length ? a.news : null;
+  if (a.news && !news) void does({ cmd: 'seen-news' });
   const p: Partial<State> = {
-    lost: false, os: a.os ?? s.os, desktop: a.desktop ?? '', follows: a.followsApps !== false, version: a.agentVersion, start: a.start ?? s.start, news: a.news ?? null,
+    lost: false, os: a.os ?? s.os, desktop: a.desktop ?? '', follows: a.followsApps !== false, version: a.agentVersion, start: a.start ?? s.start, news,
     hears: may.hear ?? !(may.inputMonitoringNeeded && !may.inputMonitoring), presses: may.press ?? may.accessibility ?? true, ...(tells ? null : general(a.config.general)), ...(a.followsApps === false ? { app: 'all' } : null),
   };
   for (const [k, v] of [['update', a.update ?? null], ['rivals', a.conflicts.map(({ id, name }) => ({ id, name }))], ['front', a.activeApp && !/mouse-?master/i.test(a.activeApp.bundleID) ? { id: a.activeApp.bundleID, name: a.activeApp.name } : s.front]] as const) if (!same(s[k], v)) Object.assign(p, { [k]: v });

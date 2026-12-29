@@ -40,6 +40,8 @@ export function changes(os: Os): Changes[] {
     return points.length ? [{ ...v, points: points[0] === own ? points.slice(1) : points }] : [];
   });
 }
+/** What is new since that version was here. Nothing, if only the other system has got something. */
+export const newsFor = (os: Os, since: string): Changes[] => changes(os).filter((c) => newer(c.version, since));
 /** Is `a` newer than `b`? */
 export function newer(a: string, b: string): boolean {
   const [x, y] = [a, b].map((v) => v.split('.').map((n) => parseInt(n, 10) || 0));

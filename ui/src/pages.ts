@@ -5,7 +5,7 @@ import cheese from './art/free-cheese.webp';
 import nobody from './art/nobody-home.webp';
 import pushed from './art/pushed-around.webp';
 import moon from './art/maker.png';
-import { changes, newer } from './data/changes';
+import { changes, newsFor } from './data/changes';
 import { does, goes, setups } from './data/live';
 import { bound, far, feels, fresh, get, hostsOf, mouse, moveOf, named, pointOf, set, setMove, setPoint, setSpeed, setTaps, setTurn, setWheel, speed, tapsOf, tune, turnOf, wheelOf, looksLike, type At } from './data/store';
 import { lookers, LOOKS, type Control } from './data/mice';
@@ -212,7 +212,7 @@ export class Pages {
       allows('presses', 'Press keys for you', mac ? 'Accessibility' : 'A virtual keyboard'),
       { id: 'h3', title: 'The app itself', head: true },
       ...(s.update ? [on('newer', 'Update by itself', 'While this window is closed'), { id: 'check', title: 'Look for an update', go: (el: HTMLElement) => looks(el) }] : []),
-      { id: 'new', title: `What is new in ${s.version}`, go: () => set({ at: 'news', open: null }) },
+      { id: 'new', title: 'What is new', sub: `This is Mouse Master ${s.version}`, go: () => set({ at: 'news', open: null }) },
       { id: 'out', title: 'Save all setups', go: (el) => saves(el) },
       { id: 'in', title: 'Open saved setups', go: (el) => opens(el, () => ears.again()) },
       { id: 'wrong', title: 'Tell us what is wrong', go: () => link(`${HOME}/issues`) },
@@ -226,8 +226,7 @@ export class Pages {
     const s = get();
     const since = s.news;
     const every = changes(s.os);
-    const fresh = every.filter((c, i) => (since ? newer(c.version, since) : i === 0));
-    const all = this.older ? every : fresh.length ? fresh : every.slice(0, 1);
+    const all = this.older ? every : since ? newsFor(s.os, since) : every.slice(0, 1);
     const day = (d: string) => (d ? new Date(`${d}T12:00`).toLocaleDateString('en', { day: 'numeric', month: 'long', year: 'numeric' }) : '');
     return [
       { id: 'pushed', title: '', art: { src: pushed, width: 860, height: 358, alt: 'Somebody lies on a giant mouse, and a friend pushes it along on its own light.' }, wide: true },

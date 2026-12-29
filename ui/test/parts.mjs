@@ -8,6 +8,7 @@ const helpers = () => {
   window.row = (id) => document.querySelector(`.layer:not(.old) [data-id="${id}"]`);
   window.clicks = (a) => (a.type === 'mouse' ? a.button : a.id.replace('-click', '')) === 'right';
   window.text = (css) => document.querySelector(css)?.textContent ?? '';
+  window.versions = () => [...document.querySelectorAll('.points h2')].map((h) => /[\d.]+/.exec(h.textContent)[0]);
 };
 const with_ = (f) => async (t) => (await t.run(helpers), f(t));
 
@@ -233,12 +234,18 @@ export const parts = {
   news: { how: { url: 'news=1.1.0' }, run: with_(async (t) => {
     await t.is('there is something new', () => /This is Mouse Master/.test(text('.hint.on')));
     await t.tap('.hint button');
-    await t.is('what is new', () => get().at === 'news' && document.querySelectorAll('.points').length === 1 && document.querySelectorAll('.points span').length > 5);
-    await t.is('in this version', () => text('.points h2').startsWith(`Mouse Master ${get().version}`));
+    await t.is('what is new', () => get().at === 'news' && document.querySelectorAll('.points span').length > 5);
+    await t.is('since the last one', () => versions().length > 0 && versions().every((v) => parseInt(v) > 1));
     await t.tap('[data-id=older]');
-    await t.is('and before', () => document.querySelectorAll('.points').length > 2);
+    await t.is('and before', () => versions().includes('1.1.0'));
     await t.key('Escape');
     await t.is('has been read', () => get().at === 'settings' && agent.state.news === null && !document.querySelector('.tune.shines'));
+  }) },
+
+  /** Only the other system has got something in this version. */
+  same: { how: { url: 'news=999' }, run: with_(async (t) => {
+    await t.is('nothing is new here, so nobody says so', () => get().version && !get().news && !/This is Mouse Master/.test(text('.hint')) && !document.querySelector('.tune.shines'));
+    await t.is('and the agent knows', () => !!asked('seen-news') && agent.state.news === null);
   }) },
 
   locked: { how: { keep: null, url: 'locked' }, run: with_(async (t) => {
