@@ -177,10 +177,12 @@ pub fn enumerate() -> io::Result<Vec<NodeInfo>> {
     enumerator.match_subsystem("hidraw")?;
     let mut nodes = Vec::new();
     for dev in enumerator.scan_devices()? {
-        if let Some(info) = NodeInfo::from_udev(&dev) {
-            if info.is_logitech() && info.reports.is_hidpp() && !info.is_dj_child {
-                nodes.push(info);
-            }
+        if let Some(info) = NodeInfo::from_udev(&dev)
+            && info.is_logitech()
+            && info.reports.is_hidpp()
+            && !info.is_dj_child
+        {
+            nodes.push(info);
         }
     }
     nodes.sort_by(|a, b| a.devnode.cmp(&b.devnode));

@@ -61,14 +61,13 @@ pub async fn systemd_environment(conn: Option<&zbus::Connection>) -> HashMap<Str
             &("org.freedesktop.systemd1.Manager", "Environment"),
         )
         .await;
-    if let Ok(msg) = reply {
-        if let Ok(value) = msg.body().deserialize::<zbus::zvariant::OwnedValue>() {
-            if let Ok(list) = Vec::<String>::try_from(value) {
-                for entry in list {
-                    if let Some((k, v)) = entry.split_once('=') {
-                        env.insert(k.to_string(), v.to_string());
-                    }
-                }
+    if let Ok(msg) = reply
+        && let Ok(value) = msg.body().deserialize::<zbus::zvariant::OwnedValue>()
+        && let Ok(list) = Vec::<String>::try_from(value)
+    {
+        for entry in list {
+            if let Some((k, v)) = entry.split_once('=') {
+                env.insert(k.to_string(), v.to_string());
             }
         }
     }
@@ -115,12 +114,12 @@ pub async fn session_environment(conn: Option<&zbus::Connection>) -> HashMap<Str
 
 /// Runs a shell command detached from the service.
 pub async fn spawn_shell(conn: Option<&zbus::Connection>, desktop: Desktop, command: &str) {
-    if desktop == Desktop::Hyprland {
-        if let Some(instance) = hyprland::Instance::find() {
-            match instance.exec(command).await {
-                Ok(()) => return,
-                Err(e) => warn!("Hyprland doesn't start {command:?}: {e}"),
-            }
+    if desktop == Desktop::Hyprland
+        && let Some(instance) = hyprland::Instance::find()
+    {
+        match instance.exec(command).await {
+            Ok(()) => return,
+            Err(e) => warn!("Hyprland doesn't start {command:?}: {e}"),
         }
     }
     let env = session_environment(conn).await;
@@ -202,11 +201,12 @@ pub async fn open(conn: Option<&zbus::Connection>, desktop: Desktop, target: &st
     } else {
         target.to_string()
     };
-    if !looks_like_url && !expanded.starts_with('/') {
-        if let Some(exec) = find_desktop_file(target).and_then(|p| desktop_exec(&p)) {
-            spawn_shell(conn, desktop, &exec).await;
-            return;
-        }
+    if !looks_like_url
+        && !expanded.starts_with('/')
+        && let Some(exec) = find_desktop_file(target).and_then(|p| desktop_exec(&p))
+    {
+        spawn_shell(conn, desktop, &exec).await;
+        return;
     }
     spawn_shell(conn, desktop, &format!("xdg-open {}", shell_quote(&expanded))).await;
 }

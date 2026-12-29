@@ -206,10 +206,8 @@ async fn run_receiver(
                         }
                         _ => {
                             spawn_slot(slot, &mut slots);
-                            if !online {
-                                if let Some(m) = slots.get(&slot) {
-                                    let _ = m.send(DeviceMsg::Online(false));
-                                }
+                            if !online && let Some(m) = slots.get(&slot) {
+                                let _ = m.send(DeviceMsg::Online(false));
                             }
                         }
                     }

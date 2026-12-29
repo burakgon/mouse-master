@@ -31,10 +31,10 @@ fn running() -> Vec<Conflict> {
         // argv[0] and, for interpreted programs, argv[1] (python3 /usr/bin/solaar).
         for arg in cmdline.split(|b| *b == 0).take(2) {
             let program = Path::new(OsStr::from_bytes(arg)).file_name();
-            if let Some((id, name)) = KNOWN.into_iter().find(|k| program == Some(OsStr::new(k.0))) {
-                if !found.iter().any(|c| c.id == id) {
-                    found.push(Conflict { id, name, pid });
-                }
+            if let Some((id, name)) = KNOWN.into_iter().find(|k| program == Some(OsStr::new(k.0)))
+                && !found.iter().any(|c| c.id == id)
+            {
+                found.push(Conflict { id, name, pid });
             }
         }
     }

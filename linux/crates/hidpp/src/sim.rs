@@ -343,7 +343,7 @@ impl DeviceState {
             }
             (id::ADJUSTABLE_DPI, 3) => {
                 let dpi = u16::from_be_bytes([p(1), p(2)]);
-                if dpi < spec.dpi_min || dpi > spec.dpi_max || (dpi - spec.dpi_min) % spec.dpi_step != 0 {
+                if dpi < spec.dpi_min || dpi > spec.dpi_max || !(dpi - spec.dpi_min).is_multiple_of(spec.dpi_step) {
                     return Err(0x03);
                 }
                 self.dpi = dpi;
@@ -684,10 +684,10 @@ impl Sim {
         }
         let (index, sub, address) = (request[1], request[2], request[3]);
         let params = &request[4..];
-        if let SimTopology::Receiver { .. } = self.topology {
-            if index == 0xFF {
-                return self.receiver_register(sub, address, params);
-            }
+        if let SimTopology::Receiver { .. } = self.topology
+            && index == 0xFF
+        {
+            return self.receiver_register(sub, address, params);
         }
         let Some(dev) = self.device(index) else {
             return vec![Self::short(index, 0x8F, sub, &[address, 0x08])];

@@ -349,49 +349,49 @@ impl Actor {
                 Err(e) => warn!("{name}: cannot read SmartShift: {e}"),
             }
         }
-        if dev.has(fid::HIRES_WHEEL) {
-            if let (Ok(c), Ok(m)) = (hires_wheel::capability(&dev).await, hires_wheel::mode(&dev).await) {
-                caps.smooth_scroll = true;
-                caps.invert_scroll = c.has_invert;
-                state.smooth_scrolling = Some(m.hires);
-                state.invert_scroll = Some(m.inverted);
-            }
+        if dev.has(fid::HIRES_WHEEL)
+            && let (Ok(c), Ok(m)) = (hires_wheel::capability(&dev).await, hires_wheel::mode(&dev).await)
+        {
+            caps.smooth_scroll = true;
+            caps.invert_scroll = c.has_invert;
+            state.smooth_scrolling = Some(m.hires);
+            state.invert_scroll = Some(m.inverted);
         }
-        if dev.has(fid::THUMB_WHEEL) {
-            if let (Ok(info), Ok(status)) = (thumbwheel::info(&dev).await, thumbwheel::status(&dev).await) {
-                caps.thumbwheel = true;
-                caps.thumbwheel_tap = info.has_single_tap;
-                caps.thumbwheel_touch = info.has_touch;
-                state.thumbwheel_invert = Some(status.inverted);
-                self.thumb_applied = Some((status.diverted, status.inverted));
-                self.thumb_info = Some(info);
-            }
+        if dev.has(fid::THUMB_WHEEL)
+            && let (Ok(info), Ok(status)) = (thumbwheel::info(&dev).await, thumbwheel::status(&dev).await)
+        {
+            caps.thumbwheel = true;
+            caps.thumbwheel_tap = info.has_single_tap;
+            caps.thumbwheel_touch = info.has_touch;
+            state.thumbwheel_invert = Some(status.inverted);
+            self.thumb_applied = Some((status.diverted, status.inverted));
+            self.thumb_info = Some(info);
         }
-        if dev.has(fid::CHANGE_HOST) {
-            if let Ok(h) = change_host::info(&dev).await {
-                caps.hosts = Some(h.count);
-                state.current_host = Some(h.current);
-            }
+        if dev.has(fid::CHANGE_HOST)
+            && let Ok(h) = change_host::info(&dev).await
+        {
+            caps.hosts = Some(h.count);
+            state.current_host = Some(h.current);
         }
-        if dev.has(fid::HOSTS_INFO) {
-            if let Ok(hosts) = hosts_info::read(&dev).await {
-                caps.host_names_writable = hosts.can_write_names;
-                state.hosts = HostEntry::list(&hosts);
-            }
+        if dev.has(fid::HOSTS_INFO)
+            && let Ok(hosts) = hosts_info::read(&dev).await
+        {
+            caps.host_names_writable = hosts.can_write_names;
+            state.hosts = HostEntry::list(&hosts);
         }
-        if dev.has(fid::HAPTIC) {
-            if let Ok(h) = haptic::read(&dev).await {
-                caps.haptics = true;
-                caps.waveforms = h.waveforms.iter().map(|w| w.to_string()).collect();
-                state.haptics = Some(h.enabled);
-                state.haptics_level = Some(h.level);
-            }
+        if dev.has(fid::HAPTIC)
+            && let Ok(h) = haptic::read(&dev).await
+        {
+            caps.haptics = true;
+            caps.waveforms = h.waveforms.iter().map(|w| w.to_string()).collect();
+            state.haptics = Some(h.enabled);
+            state.haptics_level = Some(h.level);
         }
-        if report_rate::report_rate_feature(&dev).is_some() {
-            if let Ok(r) = report_rate::read(&dev).await {
-                caps.report_rates = r.supported;
-                state.report_rate = Some(r.current);
-            }
+        if report_rate::report_rate_feature(&dev).is_some()
+            && let Ok(r) = report_rate::read(&dev).await
+        {
+            caps.report_rates = r.supported;
+            state.report_rate = Some(r.current);
         }
         let battery = battery::read(&dev).await.ok().map(Charge::from);
         // What its event nodes had to add the last time, until they are heard again.
@@ -738,20 +738,21 @@ impl Actor {
                 Err(e) => errors.push(format!("Haptics: {e}")),
             }
         }
-        if caps.onboard && (all || s.host_mode != old.host_mode) {
-            if let Some(host) = s.host_mode.or(old.host_mode.and(Some(false))) {
-                let mode = if host { onboard_profiles::Mode::Host } else { onboard_profiles::Mode::Onboard };
-                if let Err(e) = onboard_profiles::set_mode(&dev, mode).await {
-                    errors.push(format!("Onboard memory: {e}"));
-                }
+        if caps.onboard
+            && (all || s.host_mode != old.host_mode)
+            && let Some(host) = s.host_mode.or(old.host_mode.and(Some(false)))
+        {
+            let mode = if host { onboard_profiles::Mode::Host } else { onboard_profiles::Mode::Onboard };
+            if let Err(e) = onboard_profiles::set_mode(&dev, mode).await {
+                errors.push(format!("Onboard memory: {e}"));
             }
         }
-        if all || s.report_rate != old.report_rate {
-            if let Some(rate) = s.report_rate.filter(|r| caps.report_rates.contains(r)) {
-                match report_rate::set(&dev, rate).await {
-                    Ok(()) => self.state_mut(|st| st.report_rate = Some(rate)),
-                    Err(e) => errors.push(format!("Report rate: {e}")),
-                }
+        if (all || s.report_rate != old.report_rate)
+            && let Some(rate) = s.report_rate.filter(|r| caps.report_rates.contains(r))
+        {
+            match report_rate::set(&dev, rate).await {
+                Ok(()) => self.state_mut(|st| st.report_rate = Some(rate)),
+                Err(e) => errors.push(format!("Report rate: {e}")),
             }
         }
         let error = (!errors.is_empty()).then(|| errors.join("; "));
@@ -818,10 +819,10 @@ impl Actor {
     async fn apply_bindings(&mut self) {
         self.bindings_dirty = false;
         let Some(dev) = self.dev.clone().filter(|_| self.ready()) else { return };
-        if self.uses_pinch() {
-            if let Some(input) = self.shared.executor.input() {
-                input.prepare_pinch();
-            }
+        if self.uses_pinch()
+            && let Some(input) = self.shared.executor.input()
+        {
+            input.prepare_pinch();
         }
         for c in self.controls.iter().filter(|c| c.is_divertable()) {
             let action = self.bindings.buttons.get(&controls::control_key(c.cid)).cloned().unwrap_or_default();
@@ -1200,10 +1201,10 @@ impl Actor {
 
     async fn refresh_battery(&mut self) {
         let Some(dev) = self.dev.clone() else { return };
-        if self.snap.as_ref().is_some_and(|s| s.online && s.capabilities.battery) {
-            if let Ok(b) = battery::read(&dev).await {
-                self.set_battery(b);
-            }
+        if self.snap.as_ref().is_some_and(|s| s.online && s.capabilities.battery)
+            && let Ok(b) = battery::read(&dev).await
+        {
+            self.set_battery(b);
         }
     }
 
