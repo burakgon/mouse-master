@@ -5,7 +5,9 @@
 #
 #   packaging/starts.sh FILE [NEWER]
 #
-# NEWER: a later version with its signature beside it (NEWER.sig). FILE has to find it and to become it.
+# NEWER: a later version with its signature beside it (NEWER.sig), both as packaging/updates.sh makes them. FILE has to
+# find it and to become it: by itself on Ubuntu, where no window is open, and on the others because somebody asks for it
+# in an open window.
 # SYSTEMS="fedora arch" only tries these. PICTURES=folder keeps what was seen.
 set -euo pipefail
 
@@ -47,6 +49,23 @@ is_glass() {
   (($(convert /tmp/picture.png -format %k info: 2>/dev/null) > 4000))
 }
 service() { systemctl --user "$@" mouse-master.service; }
+# Whatever the window may ask the service for.
+say() { busctl --user call $id.Daemon /io/github/burakgon/MouseMaster/Daemon $id.Daemon2 Say s "{\"cmd\":\"$1\"}"; }
+runs() { [[ $("$home" --version) == "mouse-master $1" && $(systemctl --user show -P MainPID mouse-master) != 0 && $(say state) == *"\\\"agentVersion\\\":\\\"$1\\\""* ]]; }
+# Answers one question like GitHub does, about the newer version.
+serve() {
+  local path file line
+  read -r _ path _
+  while read -r line && [[ $line != $'\r' ]]; do :; done
+  case $path in
+    /newest) file=/tmp/newest ;;
+    /file) file=/newer ;;
+    /signature) file=/newer.sig ;;
+    *) printf 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n' && return ;;
+  esac
+  printf 'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %s\r\n\r\n' "$(stat -c %s $file)"
+  cat $file
+}
 # Every file in the home folder but what graphics, fonts and GTK keep there for each program, and every folder of ours.
 things() {
   cd && find . \( -path './.cache/mesa*' -o -path ./.cache/fontconfig -o -path ./.cache/openbox -o -path ./.config/glib-2.0 \) -prune \
@@ -54,6 +73,7 @@ things() {
 }
 
 inside() {
+  local system=$1
   export DISPLAY=:7
   Xvfb :7 -screen 0 1280x900x24 >/dev/null 2>&1 &
   within 5 xwininfo -root || fail "There is no screen"
@@ -61,6 +81,14 @@ inside() {
   mkdir -p ~/Downloads
   things >/tmp/before
   touch /tmp/log
+  local newer=
+  if [[ -e /newer ]]; then
+    newer=$(sed -n 's/^trusted comment: Mouse Master //p' /newer.sig)
+    printf '{"tag_name":"v%s","html_url":"https://github.com","body":"","assets":[{"name":"%s","size":%s,"browser_download_url":"%s"},{"name":"%s.sig","browser_download_url":"%s"}]}' \
+      "$newer" Mouse-Master-x86_64.AppImage "$(stat -c %s /newer)" http://127.0.0.1:8123/file Mouse-Master-x86_64.AppImage http://127.0.0.1:8123/signature >/tmp/newest
+    systemd-socket-activate --listen=127.0.0.1:8123 --accept --inetd "$0" serve 2>/dev/null &
+    systemctl --user set-environment MOUSE_MASTER_FEED=http://127.0.0.1:8123/newest
+  fi
 
   local file=~/Downloads/Mouse-Master-x86_64.AppImage begun
   cp /file "$file"
@@ -88,11 +116,32 @@ inside() {
   is_open || fail "Opened again there are $(windows) windows"
   ok "opened again, the same window comes forward after $((($(date +%s%N) - begun) / 1000000)) ms"
 
-  if [[ ${1:-} == light ]]; then
+  if [[ -n $newer ]]; then
+    begun=$SECONDS
+    if [[ $system == ubuntu* ]]; then
+      pkill -f /usr/bin/mouse-master
+      within 90 runs "$newer" || fail "It doesn't become $newer by itself"
+      ok "it is $newer after $((SECONDS - begun)) s, by itself"
+      "$home" >/tmp/log 2>&1 &
+    else
+      : >/tmp/log
+      say install-update >/dev/null || fail "It can't be asked for $newer"
+      within 60 runs "$newer" || fail "It doesn't become $newer"
+      ok "it is $newer after $((SECONDS - begun)) s, asked for in the window"
+    fi
+    within 30 page_is_there || fail "The window of $newer doesn't come"
+    is_open || fail "There are $(windows) windows of $newer"
+    ok "and so is the window"
+  fi
+
+  # The graphics of a new system with the WebKit from the file: that is what goes wrong first. Without a graphics card it
+  # takes long, so it is done once, and in a small window.
+  if [[ $system == ubuntu:26.04 ]]; then
     pkill -f /usr/bin/mouse-master
     within 5 is_closed || fail "It doesn't close"
     service stop
     ~/.local/share/mouse-master/bin/mouse-masterd --demo >/dev/null 2>&1 &
+    echo "640 600" >~/.local/state/mouse-master/window
     begun=$SECONDS
     MOUSE_MASTER_LIGHT=1 "$home" >/tmp/log 2>&1 &
     within 90 is_glass || fail "There is no mouse of glass"
@@ -110,15 +159,17 @@ inside() {
   ok "gone, and only the settings are left"
 }
 
-if [[ ${1:-} == inside ]]; then
-  inside "${2:-}"
-  exit
-fi
+case ${1:-} in
+  inside) inside "$2" && exit ;;
+  serve) serve && exit ;;
+esac
 
 # Outside of it -------------------------------------------------------------------------------------------------------------------
 
 [[ -e ${1:-} ]] || { sed -n '2,10p' "$0" | cut -c 3-; exit 1; }
 file=$(realpath "$1")
+newer=()
+[[ -z ${2:-} ]] || newer=(-v "$(realpath "$2"):/newer:ro" -v "$(realpath "$2").sig:/newer.sig:ro")
 script=$(realpath "$0")
 systems=${SYSTEMS:-ubuntu:22.04 ubuntu:26.04 fedora archlinux}
 
@@ -142,12 +193,11 @@ try() {
   # A computer of its own as far as it can tell, that may mount the file, and nothing else.
   docker run -d --name "$name" ${CPUS:+--cpus "$CPUS"} --cgroupns private --security-opt writable-cgroups=true \
     --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined --tmpfs /run --tmpfs /tmp:exec \
-    -v "$file:/file:ro" -v "$script:/starts.sh:ro" "$image" /sbin/init >/dev/null
+    -v "$file:/file:ro" -v "$script:/starts.sh:ro" "${newer[@]}" "$image" /sbin/init >/dev/null
   local as_ada=(docker exec -u ada -w /home/ada -e HOME=/home/ada -e XDG_RUNTIME_DIR=/run/user/1234 -e DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1234/bus "$name")
   local code=0
   for _ in $(seq 100); do "${as_ada[@]}" systemctl --user is-system-running >/dev/null 2>&1 && break; sleep 0.1; done
-  # The graphics of the system with the WebKit from the file: that is what goes wrong first.
-  "${as_ada[@]}" /starts.sh inside "$([[ $1 == ubuntu* ]] && echo light)" || code=1
+  "${as_ada[@]}" /starts.sh inside "$1" || code=1
   [[ -z ${PICTURES:-} ]] || docker exec "$name" cat /tmp/picture.png >"$PICTURES/${1//[:.]/-}.png" 2>/dev/null || true
   docker rm -f "$name" >/dev/null
   return $code
