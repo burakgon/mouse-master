@@ -1,0 +1,21 @@
+[package]
+name = "mouse-master-update"
+description = "Looks for a newer Mouse Master, fetches it, checks who signed it and puts it in place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+minisign-verify = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+# Makes keys and signatures: for the tests and for whoever makes a release (examples/).
+[dev-dependencies]
+minisign = "0.7"
+tempfile.workspace = true
