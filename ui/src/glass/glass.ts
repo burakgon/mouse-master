@@ -522,15 +522,19 @@ export class Glass {
         more = !parts.next().done;
         all.forEach((s, i) => (s.x = was[i])), (this.rings = []);
       }
+      /** Everything it was asked for so far has really been drawn. */
+      const drawn = async () => {
+        const all = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        for (gl.flush(); all && !gl.isContextLost() && gl.getSyncParameter(all, gl.SYNC_STATUS) !== gl.SIGNALED; ) await rest(true);
+      };
       // Where a whole picture takes long it is coarser from the beginning, and where that doesn't help nobody would want to see it move.
       const takes = async () => {
         let ms = Infinity;
+        await drawn();
         for (let i = 0; i < 3 && ms > 40; i++) {
-          await rest(true);
           const from = performance.now();
           for (const _ of this.paints());
-          // Only somebody who wants to see something of it waits until it is really there.
-          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+          await drawn();
           ms = Math.min(ms, performance.now() - from);
         }
         return ms;
