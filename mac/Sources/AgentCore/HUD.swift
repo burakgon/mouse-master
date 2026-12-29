@@ -32,6 +32,13 @@ final class HUD {
     private var hideItem: DispatchWorkItem?
     private var isShown = false
 
+    init() {
+        icon.contentTintColor = .white
+        icon.symbolConfiguration = .init(pointSize: 14, weight: .medium)
+        label.font = NSFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
+        label.textColor = .white
+    }
+
     /// `level`: how much of what there is, from 0 to 1, or nothing of that kind.
     func show(_ sign: Sign, _ text: String, level share: Double? = nil) {
         icon.image = NSImage(systemSymbolName: sign.symbol, accessibilityDescription: nil)
@@ -74,12 +81,13 @@ final class HUD {
 
     /// Puts everything in its place, and tells how wide that is.
     private func layOut() -> CGFloat {
-        let text = label.intrinsicContentSize
         var x = Self.before
         icon.frame = NSRect(x: x, y: (Self.height - Self.sign) / 2, width: Self.sign, height: Self.sign)
         x += Self.sign + Self.gap
-        label.frame = NSRect(x: x, y: ((Self.height - text.height) / 2).rounded(), width: ceil(text.width), height: text.height)
-        x += ceil(text.width)
+        // A label keeps two points free on either side of its text.
+        label.sizeToFit()
+        label.setFrameOrigin(NSPoint(x: x - 2, y: ((Self.height - label.frame.height) / 2).rounded()))
+        x += label.frame.width - 4
         if !level.isHidden {
             x += Self.gap + 6
             level.frame = NSRect(origin: NSPoint(x: x, y: (Self.height - Self.bar.height) / 2), size: Self.bar)
@@ -114,10 +122,6 @@ final class HUD {
     }
 
     private func makeContent() -> NSView {
-        icon.contentTintColor = .white
-        icon.symbolConfiguration = .init(pointSize: 14, weight: .medium)
-        label.font = NSFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .medium)
-        label.textColor = .white
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: Self.height))
         [icon, label, level].forEach(content.addSubview)
         return content
