@@ -109,9 +109,13 @@ fi
 # Notarization needs a secure timestamp. It comes over the network, so nothing else gets one.
 TIMESTAMP=--timestamp=none
 [[ -z "${NOTARIZABLE:-}" ]] || TIMESTAMP=--timestamp
-SIGN=(codesign --force --options runtime "$TIMESTAMP" ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --sign "$CODESIGN_IDENTITY")
-"${SIGN[@]}" --identifier "$ID.mmctl" "$APP/Contents/Helpers/mmctl" 2>&1 | grep -v "replacing existing signature" || true
-"${SIGN[@]}" "$APP"
+sign() {
+    local said
+    said=$(codesign --force --options runtime "$TIMESTAMP" ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --sign "$CODESIGN_IDENTITY" "$@" 2>&1) \
+        || fail "codesign: $said"
+}
+sign --identifier "$ID.mmctl" "$APP/Contents/Helpers/mmctl"
+sign "$APP"
 codesign --verify --deep --strict "$APP"
 SIGNER=$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)
 echo "==> $APP ($(du -sh "$APP" | cut -f1)), signed by ${SIGNER:-nobody (ad hoc)}"
