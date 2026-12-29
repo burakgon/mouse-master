@@ -11,8 +11,9 @@ on:
 permissions:
   contents: read
 
+# A newer commit stops the tests of the one before. Only on main each goes to its end: any of them may be published.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:

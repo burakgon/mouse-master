@@ -1,12 +1,14 @@
 #!/bin/bash
 # Publishes the version in VERSION, for the Mac and for Linux at once.
 #
-#   scripts/release.sh          publishes what is committed on main
-#   scripts/release.sh --dry    does everything but publishing
+#   scripts/release.sh          publishes what is committed
+#   scripts/release.sh --dry    does everything but publishing. What it leaves in build/release can be tried, and is
+#                               published as it is afterwards, unless something was committed since.
 #
-# Nothing is built twice, and nothing waits for what it doesn't need. GitHub tests every commit on main and makes the
-# file for Linux from it, and that very file is published. Meanwhile this Mac builds its own app, signs it and has it
-# notarized. When both are there they appear together, and every installed copy finds them by itself.
+# Nothing is built twice, and nothing waits for what it doesn't need. GitHub tests every commit and makes the file for
+# Linux from it, and that very file is published: a commit that was tested in its pull request goes out at once. Meanwhile
+# this Mac builds its own app, signs it and has it notarized. Both appear together, and every installed copy finds them by
+# itself.
 #
 # This runs on the Mac that has the two keys: the Developer ID certificate (see mac/scripts/release.sh) and the key for
 # Linux, ~/.config/mouse-master/update.key with its password beside it. Both stay there.
@@ -18,6 +20,8 @@ tag=v$version
 commit=$(git rev-parse HEAD)
 keys=${MOUSE_MASTER_KEYS:-$HOME/.config/mouse-master}
 out=$PWD/build/release
+# The commit that everything in there was made from.
+made=$out/made
 file=Mouse-Master-x86_64.AppImage
 site=https://github.com/burakgon/mouse-master
 pictures=https://raw.githubusercontent.com/burakgon/mouse-master
@@ -35,14 +39,65 @@ notes=$(scripts/notes.sh)
 if gh release view "$tag" >/dev/null 2>&1; then fail "$tag is published already"; fi
 git fetch -q origin main
 git merge-base --is-ancestor origin/main HEAD || fail "main on GitHub has something that is not here"
-if [[ "$(git rev-parse origin/main)" != "$commit" ]]; then
-    [[ $dry == 0 ]] || fail "Push first: GitHub makes the file for Linux"
+is_on_main() { [[ "$(git rev-parse origin/main)" == "$commit" ]]; }
+push() {
+    is_on_main && return
     say "Pushing $(git log -1 --format=%h) to main"
     git push -q origin HEAD:main
+}
+runs() { gh run list --workflow ci.yml --commit "$commit" --limit 1 --json databaseId --jq '.[0].databaseId // empty' "$@"; }
+
+make_all() {
+    rm -rf "$out"
+    mkdir -p "$out"
+    # Its pull request may have been through already. main is in this commit, so what was tested there was the same.
+    local run
+    run=$(runs --status success)
+    if [[ -n "$run" ]] && gh run download "$run" --name linux --dir "$out" 2>/dev/null; then
+        say "GitHub has tested this commit, and made the file for Linux"
+    else
+        run=
+        [[ $dry == 0 ]] || is_on_main || fail "GitHub hasn't tested this commit: it needs a pull request that has been through"
+        push
+    fi
+    say "Building Mouse Master $version for the Mac"
+    mac/scripts/release.sh > "$out/mac.log" 2>&1 &
+    mac=$!
+    trap 'kill $mac 2>/dev/null || true' EXIT
+
+    if [[ -z "$run" ]]; then
+        say "Waiting for GitHub"
+        # The run for this commit takes a moment to appear after a push.
+        for _ in $(seq 40); do
+            run=$(runs --branch main)
+            [[ -z "$run" ]] || break
+            sleep 3
+        done
+        [[ -n "$run" ]] || fail "GitHub doesn't test $commit"
+        gh run watch "$run" --exit-status --interval 10 > "$out/ci.log" 2>&1 || fail "The tests failed: $(gh run view "$run" --json url --jq .url)"
+        gh run download "$run" --name linux --dir "$out"
+    fi
+
+    chmod +x "$out/$file"
+    MOUSE_MASTER_KEY=$(cat "$keys/update.key") MOUSE_MASTER_KEY_PASSWORD=$(cat "$keys/update.password") \
+        cargo run -q --manifest-path linux/crates/update/Cargo.toml --example sign -- "$out/$file" "$version"
+    say "The file for Linux is signed: $(du -h "$out/$file" | cut -f1)"
+
+    if ! wait "$mac"; then
+        tail -40 "$out/mac.log" >&2
+        fail "The app for the Mac could not be made"
+    fi
+    trap - EXIT
+    cp mac/build/release/Mouse-Master.zip "$out/"
+    say "The app for the Mac is notarized: $(du -h "$out/Mouse-Master.zip" | cut -f1)"
+    echo "$commit" > "$made"
+}
+if [[ "$(cat "$made" 2>/dev/null)" == "$commit" ]]; then
+    say "Everything is in build/release already, made from this very commit"
+else
+    make_all
 fi
 
-rm -rf "$out"
-mkdir -p "$out"
 # Mouse Master 1.1 shows the first lines of this before it updates itself, so the picture comes last.
 cat > "$out/notes.md" <<EOF
 $notes
@@ -55,35 +110,6 @@ $notes
 [![Mouse Master]($pictures/$tag/docs/pictures/mouse-master.webp)]($site)
 EOF
 
-say "Building Mouse Master $version for the Mac, and waiting for GitHub"
-mac/scripts/release.sh > "$out/mac.log" 2>&1 &
-mac=$!
-trap 'kill $mac 2>/dev/null || true' EXIT
-
-# The run for this commit takes a moment to appear after a push.
-run=
-for _ in $(seq 40); do
-    run=$(gh run list --workflow ci.yml --commit "$commit" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-    [[ -z "$run" ]] || break
-    sleep 3
-done
-[[ -n "$run" ]] || fail "GitHub doesn't test $commit"
-gh run watch "$run" --exit-status --interval 10 > "$out/ci.log" 2>&1 || fail "The tests failed: $(gh run view "$run" --json url --jq .url)"
-gh run download "$run" --name linux --dir "$out"
-say "GitHub is done: $(du -h "$out/$file" | cut -f1) for Linux"
-
-chmod +x "$out/$file"
-MOUSE_MASTER_KEY=$(cat "$keys/update.key") MOUSE_MASTER_KEY_PASSWORD=$(cat "$keys/update.password") \
-    cargo run -q --manifest-path linux/crates/update/Cargo.toml --example sign -- "$out/$file" "$version"
-
-if ! wait "$mac"; then
-    tail -40 "$out/mac.log" >&2
-    fail "The app for the Mac could not be made"
-fi
-trap - EXIT
-cp mac/build/release/Mouse-Master.zip "$out/"
-say "This Mac is done: $(du -h "$out/Mouse-Master.zip" | cut -f1) for the Mac"
-
 # Installed copies of 1.1 take the only .zip there is, so there must never be a second one.
 files=("$out/Mouse-Master.zip" "$out/$file" "$out/$file.sig")
 if [[ $dry == 1 ]]; then
@@ -91,6 +117,7 @@ if [[ $dry == 1 ]]; then
     say "Not published"
     exit
 fi
+push
 gh release create "$tag" "${files[@]}" --title "Mouse Master $version" --notes-file "$out/notes.md" --target "$commit"
 git fetch -q --tags origin
 say "Published: $(gh release view "$tag" --json url --jq .url)"
