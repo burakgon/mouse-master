@@ -6,8 +6,11 @@
 //! * KDE Plasma: a tiny KWin script reports activations back over D-Bus,
 //! * Hyprland: the event socket (`activewindow>>class,title`),
 //! * Sway: i3 IPC window events.
+//!
+//! X11 hides nothing (see `x11`). GNOME on Wayland tells nobody.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
@@ -17,6 +20,7 @@ use crate::apps::Apps;
 use crate::dbus::{BUS_NAME, OBJECT_PATH, TRACKER_INTERFACE};
 use crate::env::{self, Desktop};
 use crate::hyprland;
+use crate::x11;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActiveApp {
@@ -115,7 +119,14 @@ pub async fn kwin_unload_script(conn: &zbus::Connection) {
 
 /// Runs the tracker for whatever desktop is active, re-detecting when the
 /// backend goes away (compositor restart, user switching sessions).
-pub async fn run(conn: zbus::Connection, desktop_tx: watch::Sender<Desktop>, app_tx: watch::Sender<ActiveApp>) {
+/// `follows`: whether there is one.
+pub async fn run(
+    conn: zbus::Connection,
+    desktop_tx: watch::Sender<Desktop>,
+    app_tx: watch::Sender<ActiveApp>,
+    follows: Arc<watch::Sender<bool>>,
+) {
+    let started = Instant::now();
     loop {
         let desktop = env::detect(&conn).await;
         desktop_tx.send_if_modified(|d| {
@@ -127,6 +138,10 @@ pub async fn run(conn: zbus::Connection, desktop_tx: watch::Sender<Desktop>, app
                 false
             }
         });
+        let does = |now: bool| follows.send_if_modified(|before| std::mem::replace(before, now) != now);
+        if !matches!(desktop, Desktop::Gnome | Desktop::Other) {
+            does(true);
+        }
         match desktop {
             Desktop::Kde => {
                 if let Err(e) = kwin_load_script(&conn).await {
@@ -143,17 +158,43 @@ pub async fn run(conn: zbus::Connection, desktop_tx: watch::Sender<Desktop>, app
                 }
             }
             Desktop::Sway => {
-                if let Err(e) = sway_events(&app_tx).await {
+                if let Err(e) = sway_events(&conn, &app_tx).await {
                     debug!("sway IPC closed: {e}");
                 }
             }
             Desktop::Gnome | Desktop::Other => {
-                // No generic way to observe focus here; check again later.
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                let session = env::session_environment(Some(&conn)).await;
+                if !x11::runs(&session) {
+                    does(false);
+                    // The service is often there before the session is.
+                    let soon = started.elapsed() < Duration::from_secs(120);
+                    tokio::time::sleep(Duration::from_secs(if soon { 2 } else { 30 })).await;
+                    continue;
+                }
+                let (to, follows) = (app_tx.clone(), follows.clone());
+                let ended = x11::follow(session, move |class| {
+                    follows.send_if_modified(|before| !std::mem::replace(before, true));
+                    tell(&to, ActiveApp::new(class, ""));
+                });
+                if let Err(e) = ended.await {
+                    debug!("the X server doesn't say which app is in front: {e}");
+                }
+                does(false);
             }
         }
+        // Whoever has said it has gone.
+        tell(&app_tx, ActiveApp::default());
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
+}
+
+/// Another app is in front, or the same one still.
+fn tell(to: &watch::Sender<ActiveApp>, app: ActiveApp) {
+    to.send_if_modified(|current| {
+        let is_new = *current != app;
+        *current = app;
+        is_new
+    });
 }
 
 /// Finds out what the app in front is called, and hands it on.
@@ -177,10 +218,11 @@ async fn wait_name_vanished(conn: &zbus::Connection, name: &str) {
     let Ok(proxy) = zbus::fdo::DBusProxy::new(conn).await else { return };
     let Ok(mut changes) = proxy.receive_name_owner_changed().await else { return };
     while let Some(signal) = changes.next().await {
-        if let Ok(args) = signal.args() {
-            if args.name().as_str() == name && args.new_owner().is_none() {
-                return;
-            }
+        if let Ok(args) = signal.args()
+            && args.name().as_str() == name
+            && args.new_owner().is_none()
+        {
+            return;
         }
     }
 }
@@ -188,24 +230,24 @@ async fn wait_name_vanished(conn: &zbus::Connection, name: &str) {
 async fn hyprland_events(app_tx: &watch::Sender<ActiveApp>) -> std::io::Result<()> {
     let instance = hyprland::Instance::find().ok_or_else(|| std::io::Error::other("no Hyprland instance"))?;
     // Initial state.
-    if let Ok(json) = instance.request("j/activewindow").await {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) {
-            app_tx.send_replace(ActiveApp::new(v["class"].as_str().unwrap_or_default(), ""));
-        }
+    if let Ok(json) = instance.request("j/activewindow").await
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&json)
+    {
+        tell(app_tx, ActiveApp::new(v["class"].as_str().unwrap_or_default(), ""));
     }
     let mut lines = instance.events().await?;
     info!("Hyprland window tracker connected");
     while let Some(line) = lines.next_line().await? {
         if let Some(data) = line.strip_prefix("activewindow>>") {
-            let app = ActiveApp::new(data.split(',').next().unwrap_or_default(), "");
-            app_tx.send_if_modified(|current| std::mem::replace(current, app.clone()) != app);
+            tell(app_tx, ActiveApp::new(data.split(',').next().unwrap_or_default(), ""));
         }
     }
     Ok(())
 }
 
-async fn sway_events(app_tx: &watch::Sender<ActiveApp>) -> std::io::Result<()> {
-    let path = std::env::var("SWAYSOCK").map_err(|_| std::io::Error::other("SWAYSOCK not set"))?;
+async fn sway_events(conn: &zbus::Connection, app_tx: &watch::Sender<ActiveApp>) -> std::io::Result<()> {
+    let socket = env::session_environment(Some(conn)).await.remove("SWAYSOCK");
+    let path = socket.ok_or_else(|| std::io::Error::other("SWAYSOCK not set"))?;
     let mut stream = tokio::net::UnixStream::connect(path).await?;
     async fn send(stream: &mut tokio::net::UnixStream, kind: u32, payload: &str) -> std::io::Result<()> {
         let mut msg = b"i3-ipc".to_vec();
@@ -232,7 +274,7 @@ async fn sway_events(app_tx: &watch::Sender<ActiveApp>) -> std::io::Result<()> {
         }
         let c = &v["container"];
         let app_id = c["app_id"].as_str().or_else(|| c["window_properties"]["class"].as_str()).unwrap_or_default();
-        app_tx.send_replace(ActiveApp::new(app_id, ""));
+        tell(app_tx, ActiveApp::new(app_id, ""));
     }
 }
 

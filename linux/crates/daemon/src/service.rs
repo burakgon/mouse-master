@@ -25,6 +25,7 @@ impl Shared {
             config: self.config.get(),
             permissions: Permissions { hear: self.denied.lock().is_empty(), press: self.input_available() },
             active_app: (!id.is_empty()).then_some(AppInFront { id, name: app.name }),
+            follows_apps: (!*self.follows_apps.borrow()).then_some(false),
             conflicts: self.conflicts.lock().clone(),
             news: self.memory.news(),
             actions: catalog::available(desktop),

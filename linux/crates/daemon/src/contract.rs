@@ -64,6 +64,9 @@ pub struct State {
     pub config: Config,
     pub permissions: Permissions,
     pub active_app: Option<AppInFront>,
+    /// Only said where the desktop keeps it to itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows_apps: Option<bool>,
     pub conflicts: Vec<Conflict>,
     pub news: Option<String>,
     pub actions: Vec<&'static str>,

@@ -311,6 +311,9 @@ async fn doctor(client: &Client) -> Result<()> {
         }
     };
     check(true, &format!("Version {} runs on {}.", text(&state["agentVersion"]), text(&state["desktop"])));
+    if state["followsApps"] == false {
+        println!("• This desktop doesn’t tell which app is in front, so a setup for one app does nothing here.");
+    }
     healthy &= check(state["permissions"]["hear"] == true, "It may hear every mouse.");
     healthy &= check(state["permissions"]["press"] == true, "It may press keys and buttons.");
     for c in state["conflicts"].as_array().into_iter().flatten() {

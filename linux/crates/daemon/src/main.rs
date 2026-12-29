@@ -18,6 +18,7 @@ mod session;
 mod thumbwheel;
 mod touchpad;
 mod window;
+mod x11;
 
 #[cfg(test)]
 mod tests;
@@ -106,6 +107,7 @@ async fn run(args: Args) -> Result<()> {
     let (desktop_tx, desktop_rx) = watch::channel(env::detect(&conn).await);
     let (window_tx, window_rx) = watch::channel(ActiveApp::default());
     let (app_tx, app_rx) = watch::channel(ActiveApp::default());
+    let (follows_tx, follows_rx) = watch::channel(true);
     let (present_tx, present_rx) = watch::channel(true);
     let (events_tx, _) = broadcast::channel(512);
 
@@ -121,6 +123,7 @@ async fn run(args: Args) -> Result<()> {
         claims: Default::default(),
         events: events_tx.clone(),
         active_app: app_rx.clone(),
+        follows_apps: follows_rx.clone(),
         present: present_rx,
         clients: Default::default(),
         monitoring: Default::default(),
@@ -154,13 +157,19 @@ async fn run(args: Args) -> Result<()> {
     tokio::spawn(dbus::tell(conn.clone(), shared.clone()));
     tokio::spawn(memory::keep(shared.clone()));
     tokio::spawn(conflicts::watch(shared.clone()));
-    tokio::spawn(window::run(conn.clone(), desktop_tx, window_tx));
+    tokio::spawn(window::run(conn.clone(), desktop_tx, window_tx, Arc::new(follows_tx)));
     tokio::spawn(window::name(window_rx, app_tx));
     {
         // The desktop and the app in front are part of the state.
-        let (shared, mut app, mut desktop) = (shared.clone(), app_rx, desktop_rx.clone());
+        let (shared, mut app, mut desktop, mut follows) = (shared.clone(), app_rx, desktop_rx.clone(), follows_rx);
         tokio::spawn(async move {
-            while tokio::select! { r = app.changed() => r, r = desktop.changed() => r }.is_ok() {
+            while tokio::select! {
+                r = app.changed() => r,
+                r = desktop.changed() => r,
+                r = follows.changed() => r,
+            }
+            .is_ok()
+            {
                 shared.emit(DaemonEvent::Changed);
             }
         });

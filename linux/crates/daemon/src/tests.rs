@@ -62,6 +62,7 @@ impl Harness {
             claims: Default::default(),
             events: events_tx,
             active_app: app_rx,
+            follows_apps: watch::channel(true).1,
             present: present_rx,
             clients: Default::default(),
             monitoring: Default::default(),

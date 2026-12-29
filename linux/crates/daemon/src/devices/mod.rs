@@ -103,11 +103,11 @@ impl Registry {
 
     /// Marks a device as disconnected, keeping it listed.
     pub fn detach(&self, id: &str, mailbox: &Mailbox) {
-        if let Some(entry) = self.entries.write().get_mut(id) {
-            if entry.mailbox.as_ref().is_some_and(|m| m.same_channel(mailbox)) {
-                entry.mailbox = None;
-                entry.snapshot = Arc::new((*entry.snapshot).clone().away());
-            }
+        if let Some(entry) = self.entries.write().get_mut(id)
+            && entry.mailbox.as_ref().is_some_and(|m| m.same_channel(mailbox))
+        {
+            entry.mailbox = None;
+            entry.snapshot = Arc::new((*entry.snapshot).clone().away());
         }
     }
 
@@ -141,6 +141,8 @@ pub struct Shared {
     pub claims: Claims,
     pub events: broadcast::Sender<DaemonEvent>,
     pub active_app: watch::Receiver<ActiveApp>,
+    /// Whether the desktop says which app that is.
+    pub follows_apps: watch::Receiver<bool>,
     /// False while another user's session has the seat.
     pub present: watch::Receiver<bool>,
     pub clients: Clients,
