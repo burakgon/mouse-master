@@ -320,3 +320,25 @@ async fn newer_versions() {
     let _service = desk.service(&[("MOUSE_MASTER_FEED", &address)]).await;
     assert!(update().await.is_null() && desk.say(look).await.unwrap()["error"].as_str().is_some());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_goes_at_once_whatever_it_waits_for() {
+    let desk = Desk::new().await;
+    settled(desk.dir.path());
+    // Somebody takes the call, and never says a word.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let feed = format!("http://{}/", silent.local_addr().unwrap());
+    let mut service = desk.service(&[("MOUSE_MASTER_FEED", &feed)]).await;
+    let looks = desk.say(json!({ "cmd": "check-updates" }));
+    let ends = async {
+        let _call = silent.accept().await.unwrap();
+        desk.say(json!({ "cmd": "set-general", "general": { "sounds": false } })).await.unwrap();
+        let since = Instant::now();
+        unsafe { libc::kill(service.0.id() as i32, libc::SIGTERM) };
+        let ended = until("the end", async || service.0.try_wait().unwrap()).await;
+        assert!(ended.success() && since.elapsed() < Duration::from_secs(2), "after {:?}", since.elapsed());
+    };
+    assert!(tokio::join!(looks, ends).0.is_none());
+    let saved = std::fs::read_to_string(desk.file("config.toml")).unwrap();
+    assert!(saved.contains("sounds = false"), "{saved}");
+}

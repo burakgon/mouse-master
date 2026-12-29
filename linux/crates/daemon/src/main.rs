@@ -33,7 +33,7 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use evdev::KeyCode;
 use tokio::sync::{Notify, broadcast, mpsc, watch};
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::devices::ear::Puppet;
@@ -87,7 +87,10 @@ fn main() -> Result<()> {
         .enable_all()
         .thread_name("mouse-masterd")
         .build()?;
-    runtime.block_on(run(args))
+    let ended = runtime.block_on(run(args));
+    // Dropping it would wait for whatever still asks GitHub, for as long as that takes.
+    runtime.shutdown_background();
+    ended
 }
 
 async fn run(args: Args) -> Result<()> {
@@ -220,27 +223,36 @@ async fn run(args: Args) -> Result<()> {
         tokio::spawn(devices::mice::run(shared.clone()));
     }
 
-    tokio::select! {
-        _ = wait_for_exit() => {}
-        _ = shared.quit.notified() => {
+    let asked = tokio::select! {
+        _ = wait_for_exit() => false,
+        _ = shared.quit.notified() => true,
+    };
+    info!("shutting down");
+    let is_kde = *desktop_rx.borrow() == env::Desktop::Kde;
+    let leave = async {
+        if asked {
             // Whoever has asked for it still gets an answer.
             tokio::time::sleep(Duration::from_millis(50)).await;
             dbus::close_window(&conn).await;
         }
-    }
-    info!("shutting down");
-
-    // Give every device a chance to restore its native behaviour.
-    let mut acks = Vec::new();
-    for mailbox in shared.registry.mailboxes() {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        if mailbox.send(DeviceMsg::Stop(tx)).is_ok() {
-            acks.push(rx);
+        // Give every device a chance to restore its native behaviour.
+        let mut acks = Vec::new();
+        for mailbox in shared.registry.mailboxes() {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if mailbox.send(DeviceMsg::Stop(tx)).is_ok() {
+                acks.push(rx);
+            }
         }
-    }
-    let _ = tokio::time::timeout(Duration::from_secs(3), futures::future::join_all(acks)).await;
-    if *desktop_rx.borrow() == env::Desktop::Kde {
-        window::kwin_unload_script(&conn).await;
+        let script = async {
+            if is_kde {
+                window::kwin_unload_script(&conn).await;
+            }
+        };
+        tokio::join!(futures::future::join_all(acks), script);
+    };
+    // Whoever logs out doesn't wait for any of them.
+    if tokio::time::timeout(Duration::from_secs(5), leave).await.is_err() {
+        warn!("not everything could be given back in time");
     }
     if let Some(input) = &input {
         input.release_all();
