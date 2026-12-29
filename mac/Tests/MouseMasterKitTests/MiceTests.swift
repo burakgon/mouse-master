@@ -100,6 +100,15 @@ final class MemoryTests: XCTestCase {
         XCTAssertEqual(m.news, "2.0.0")
     }
 
+    func testLooksForANewerVersionFirstWhenItFallsAgainAndAgain() throws {
+        var m = Memory()
+        XCTAssertEqual((1...5).map { _ in m.begins() }, [false, false, false, true, true])
+        m = try JSONDecoder().decode(Memory.self, from: JSONEncoder().encode(m))
+        XCTAssertTrue(m.begins(), "it is remembered from one start to the next")
+        m.falls = 0
+        XCTAssertFalse(m.begins(), "it stood for a while")
+    }
+
     func testOneBrokenEntryDoesNotCostTheOthers() throws {
         let json = #"{"version":"2.0.0","buttons":{"a":[5,6],"b":"?"},"mice":{"x":{"id":"x","name":"Mouse"},"y":3}}"#
         let m = try JSONDecoder().decode(Memory.self, from: Data(json.utf8))

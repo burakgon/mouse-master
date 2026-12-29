@@ -60,7 +60,11 @@ final class Agent: Answering {
         cache.load()
         // 1.1 has written its version down somewhere else, and 1.0 not at all.
         let before = MMPaths.ownHome == nil ? UserDefaults.standard.string(forKey: "lastRunVersion") : nil
-        memory.update { $0.starts(version, before: before ?? (isNew ? nil : "1.0.0")) }
+        var isShaky = false
+        memory.update {
+            $0.starts(version, before: before ?? (isNew ? nil : "1.0.0"))
+            isShaky = $0.begins()
+        }
 
         executor.frontmostBundleID = { [weak self] in self?.apps.current?.bundleID }
         executor.openSettings = { [weak self] in self?.openWindow() }
@@ -113,8 +117,17 @@ final class Agent: Answering {
             }
         })
 
-        devices.start()
-        plain.start()
+        // One of the mice here may be more than this version can take. A newer one may know
+        // better, and could never come if this one always fell over before it has looked.
+        let wait = isShaky ? 20.0 : 0
+        if isShaky {
+            Log.error("ended \(memory.now.falls - 1) times in a row right after the start: looks for a newer version first")
+            updater.lookByItself()
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { MainActor.assumeIsolated { self.startMice() } }
+        } else {
+            startMice()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait + 30) { MainActor.assumeIsolated { self.memory.update { $0.falls = 0 } } }
         statusMenu.update()
         // The first look at the window list takes tens of milliseconds: not during the first zoom.
         DispatchQueue.main.async { _ = PointerTarget.windowOwnerUnderPointer() }
@@ -492,11 +505,18 @@ final class Agent: Answering {
         }
     }
 
+    private func startMice() {
+        guard !terminating else { return }
+        devices.start()
+        plain.start()
+    }
+
     /// Gives every control its native function back, then exits.
     func terminate(code: Int32 = 0) {
         guard !terminating else { return }
         terminating = true
         Log.info("stopping")
+        memory.update { $0.falls = 0 }
         store.saveNow()
         cache.saveNow()
         server.stop()
