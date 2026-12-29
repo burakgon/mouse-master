@@ -29,11 +29,12 @@ export const parts = {
     await t.is('and then comes what was asked for', () => get().at === 'news' && !first.meets);
   }) },
 
-  /** Nothing waits for the light, which the system may need seconds for the first time. Here it takes one and a half. */
+  /** Nothing waits for the light, which the system may need seconds for the first time. Here it takes one and a half, and nothing is painted. */
   dark: { how: { real: true, before: () => {
     const [P, late] = [WebGL2RenderingContext.prototype, performance.now() + 1500];
     const ask = P.getProgramParameter;
     P.getProgramParameter = function (id, what) { return what === 0x91b1 && performance.now() < late ? false : ask.call(this, id, what); };
+    for (const draw of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) P[draw] = () => {};
   } }, async run(t) {
     const here = await t.run(() => ({ blind: glass.blind, asleep: glass.asleep, dark: document.documentElement.classList.contains('dark'), rows: document.querySelectorAll('.col.there .row').length, word: document.querySelector('.word').textContent }));
     // A computer that has nothing to draw with never waits.
@@ -60,7 +61,7 @@ export const parts = {
     await t.is('looked for', () => document.querySelectorAll('.layer:not(.old) .act').length < 6 && !!row('volume-up'));
     await t.key('Enter');
     await t.is('found', () => setup().bindings.buttons.back.id === 'volume-up');
-    await t.key('Meta+a'), await t.key('Backspace'), await t.tap('.act[data-id=text]'), await t.type('Best, B'), await t.key('Enter');
+    await t.key('ControlOrMeta+a'), await t.key('Backspace'), await t.tap('.act[data-id=text]'), await t.type('Best, B'), await t.key('Enter');
     await t.is('types a text', () => setup().bindings.buttons.back.type === 'text' && setup().bindings.buttons.back.text === 'Best, B' && /Best, B/.test(stage.word));
     await t.tap('.act[data-id=keys]'), await t.key('Meta+Shift+K');
     await t.is('presses keys', () => { const b = setup().bindings.buttons.back; return b.type === 'keys' && b.display === '⇧⌘K' && b.keyCode === 40 && stage.word === '⇧⌘K'; });
@@ -165,7 +166,7 @@ export const parts = {
     await t.is('quiet', () => setup().settings.haptics === false && stage.word === 'Quiet');
     await t.tap('.tab[data-id=computers]');
     await t.is('its computers', () => document.querySelectorAll('.host').length === 3);
-    await t.tap('[data-id=host-1] .pen'), await t.key('Meta+a'), await t.type('Studio 2'), await t.key('Enter');
+    await t.tap('[data-id=host-1] .pen'), await t.key('ControlOrMeta+a'), await t.type('Studio 2'), await t.key('Enter');
     await t.is('called something else', () => asked('set-host-name')?.name === 'Studio 2' && /Studio 2/.test(row('host-1').textContent));
     await t.tap('[data-id=host-1] .whole'), await t.tap('.ask .strong');
     await t.is('it goes there', () => asked('switch-host')?.host === 1 && /with Studio 2|brings it back/.test(text('.hint.on')));
@@ -174,7 +175,7 @@ export const parts = {
   about: { how: { keep: VIPER }, run: with_(async (t) => {
     await t.at('.naming button');
     await t.is('its name can be written', () => /another name/.test(text('.hint.on')));
-    await t.tap('.naming button'), await t.key('Meta+a'), await t.type('Fury 1');
+    await t.tap('.naming button'), await t.key('ControlOrMeta+a'), await t.type('Fury 1');
     await t.is('in light', () => stage.word === 'Fury 1' && text('.now b') === 'Fury 1');
     await t.key('Enter');
     await t.is('and is kept', () => setup().title === 'Fury 1');

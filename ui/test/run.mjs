@@ -29,7 +29,7 @@ function browser() {
 const server = await createServer({ configFile: new URL('../vite.config.ts', import.meta.url).pathname, root: new URL('..', import.meta.url).pathname, logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
 await server.listen();
 const base = server.resolvedUrls.local[0];
-const chrome = await chromium.launch({ ...browser(), headless: true, args: ['--enable-unsafe-swiftshader'] });
+const chrome = await chromium.launch({ ...browser(), headless: true });
 
 /** One window. `real`: with light, and by the clock on the wall. `is` waits until something is so, `tap` presses something, `press` a button of the real mouse. */
 async function open(name, { url = '', keep, size = [690, 877], calm = false, real = false, before } = {}) {
@@ -79,22 +79,16 @@ async function open(name, { url = '', keep, size = [690, 877], calm = false, rea
     },
     shot: (file) => page.screenshot({ path: file }),
   };
-  await start();
   return { t, bad, close: () => context.close() };
 }
 
 let wrong = 0;
 async function one(name, { how, run }) {
   const from = performance.now();
-  let bad = [];
-  try {
-    const w = await open(name, how);
-    bad = w.bad;
-    await run(w.t).catch((e) => bad.push(String(e.stack ?? e)));
-    await w.close();
-  } catch (e) {
-    bad.push(String(e.stack ?? e));
-  }
+  const { t, bad, close } = await open(name, how);
+  await t.start().then(() => run(t)).catch((e) => bad.push(String(e.stack ?? e)));
+  // One that went wrong isn't left behind either: it would go on and take the time of the others.
+  await close();
   wrong += bad.length;
   console.log(`${bad.length ? '✗' : '✓'} ${name.padEnd(12)} ${((performance.now() - from) / 1000).toFixed(1)} s${bad.map((b) => `\n    ${b.split('\n').slice(0, 4).join('\n    ')}`).join('')}`);
 }
