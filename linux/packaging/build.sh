@@ -82,7 +82,7 @@ fi
 # Outside of it ---------------------------------------------------------------------------------------------------------------
 
 what=${1:-file}
-[[ $what =~ ^(file|test|run)$ ]] || { sed -n '2,14p' "$0" | cut -c 3-; exit 1; }
+[[ $what =~ ^(file|test|run)$ ]] || { sed -n '2,/^set/s/^# \{0,1\}//p' "$0"; exit 1; }
 cache=${CACHE:-$linux/build/cache}
 mkdir -p "$cache/home" "$linux/build"
 # The file is for the computers most people have. Tests are as good on any other, and much quicker on its own kind.

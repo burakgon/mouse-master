@@ -2,7 +2,7 @@
 # Form, lints and tests of everything for Linux: the service and the window, side by side. It runs in the container of
 # build.sh, or on any Linux with what packaging/Dockerfile names.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit
 
 # The window has the built interface in it. For this it may be an empty one.
 mkdir -p ../ui/dist

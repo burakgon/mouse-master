@@ -8,7 +8,7 @@
 # NEWER: a later version with its signature beside it (NEWER.sig), both as packaging/updates.sh makes them. FILE has to
 # find it and to become it: by itself on Ubuntu, where no window is open, and on the others because somebody asks for it
 # in an open window.
-# SYSTEMS="fedora arch" only tries these. PICTURES=folder keeps what was seen.
+# SYSTEMS="fedora archlinux" only tries these. PICTURES=folder keeps what was seen. CPUS=8 is for all of them together.
 set -euo pipefail
 
 # In the system -----------------------------------------------------------------------------------------------------------------
@@ -108,7 +108,6 @@ inside() {
   ok "settled in: $("$home" --version), the service runs and starts at login"
 
   within 5 is_drawn || fail "There is nothing to see"
-  sleep 1
   ok "something to see: $(bright) of 1000 parts are bright"
 
   begun=$(date +%s%N)
@@ -166,12 +165,13 @@ esac
 
 # Outside of it -------------------------------------------------------------------------------------------------------------------
 
-[[ -e ${1:-} ]] || { sed -n '2,10p' "$0" | cut -c 3-; exit 1; }
+[[ -e ${1:-} ]] || { sed -n '2,/^set/s/^# \{0,1\}//p' "$0"; exit 1; }
 file=$(realpath "$1")
 newer=()
 [[ -z ${2:-} ]] || newer=(-v "$(realpath "$2"):/newer:ro" -v "$(realpath "$2").sig:/newer.sig:ro")
 script=$(realpath "$0")
 systems=${SYSTEMS:-ubuntu:22.04 ubuntu:26.04 fedora archlinux}
+share=${CPUS:+$(LC_ALL=C awk "BEGIN { print $CPUS / $(wc -w <<<"$systems") }")}
 
 # What a desktop has at least: only Fedora and Arch have a WebKit of their own here, and Ubuntu doesn't even have GTK.
 system() {
@@ -191,7 +191,7 @@ try() {
     docker build -q -t "$image" - >/dev/null
   docker rm -f "$name" >/dev/null 2>&1 || true
   # A computer of its own as far as it can tell, that may mount the file, and nothing else.
-  docker run -d --name "$name" ${CPUS:+--cpus "$CPUS"} --cgroupns private --security-opt writable-cgroups=true \
+  docker run -d --name "$name" ${share:+--cpus "$share"} --cgroupns private --security-opt writable-cgroups=true \
     --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined --tmpfs /run --tmpfs /tmp:exec \
     -v "$file:/file:ro" -v "$script:/starts.sh:ro" "${newer[@]}" "$image" /sbin/init >/dev/null
   local as_ada=(docker exec -u ada -w /home/ada -e HOME=/home/ada -e XDG_RUNTIME_DIR=/run/user/1234 -e DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1234/bus "$name")
