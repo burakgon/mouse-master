@@ -14,7 +14,7 @@ use crate::config::write_file;
 use crate::devices::snapshot::DeviceSnapshot;
 use crate::devices::{DaemonEvent, Shared};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use mouse_master_update::VERSION;
 
 pub fn path() -> PathBuf {
     dirs::state_dir().unwrap_or_else(|| PathBuf::from(".local/state")).join("mouse-master/state.json")

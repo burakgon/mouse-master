@@ -14,7 +14,7 @@ const INTERFACE: &str = "io.github.burakgon.MouseMaster.Daemon2";
 const ACTIONS: &str = include_str!("../../../../contract/actions.json");
 
 #[derive(Parser)]
-#[command(name = "mouse-masterctl", version, about = "Control Mouse Master from the command line")]
+#[command(name = "mouse-masterctl", version = mouse_master_update::VERSION, about = "Control Mouse Master from the command line")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,

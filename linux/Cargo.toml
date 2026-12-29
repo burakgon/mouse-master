@@ -12,7 +12,7 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 hidpp = { path = "crates/hidpp" }
-mouse-master-update = { path = "crates/update" }
+mouse-master-update = { path = "crates/update", default-features = false }
 anyhow = "1.0"
 thiserror = "2.0"
 tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal", "fs", "process"] }

@@ -852,6 +852,7 @@ dependencies = [
  "anyhow",
  "clap",
  "futures",
+ "mouse-master-update",
  "serde",
  "serde_json",
  "tokio",

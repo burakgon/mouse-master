@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 hidpp.workspace = true
-mouse-master-update.workspace = true
+mouse-master-update = { workspace = true, features = ["fetch"] }
 anyhow.workspace = true
 tokio.workspace = true
 tracing.workspace = true
