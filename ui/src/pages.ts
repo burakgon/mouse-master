@@ -201,7 +201,7 @@ export class Pages {
       { id: 'start', title: 'Open at login', flip: flip(s.start, (v) => (set({ start: v }), void does({ cmd: 'set-start', flag: v }))) },
       s.follows ? on('each', 'A setup for every app', undefined, {}, () => set({ app: 'all' })) : { id: 'each', title: 'A setup for every app', sub: 'Not on this desktop: it doesn’t say which one is in front' },
       on('menu', mac ? 'Show in the menu bar' : 'Show in the tray'),
-      on('level', 'With the battery level', undefined, { idle: () => !get().menu }),
+      ...(mac ? [on('level', 'With the battery level', undefined, { idle: () => !get().menu })] : []),
       { id: 'h1', title: 'What it tells you', head: true },
       on('screen', 'Changes, on the screen', 'Speed, wheel and battery', {}, (v) => v && ears.shows()),
       on('sounds', 'Sounds', undefined, {}, (v) => v && done()),

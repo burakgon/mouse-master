@@ -38,7 +38,11 @@ One app for the Mac and for Linux, for every mouse there is, with a window that 
 ### On Linux
 
 - One file for every distribution. Open it once, and Mouse Master settles in: it is in the menu, starts at login and keeps itself up to date.
-- Everything you have set in 0.1 is still there. If you have built that version from its source code, the first start says how to remove it.
+- Everything you have set in 0.1 is still there, and the new one takes the place of the old one.
+- A setup for each app works on X11 as well, in Cinnamon, Xfce, MATE, i3 and the others.
+- There is a symbol in the tray: how full your mice are, and a way to pause everything.
+- Hyprland is understood when its configuration is written in Lua, too.
+- Zooming with the thumb wheel zooms every time, and no longer scrolls now and then.
 
 ### Made by BGN Research
 
