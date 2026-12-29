@@ -1,92 +1,67 @@
-//! Whether the user owning the service is at the computer.
+//! Whether the user of this service sits at the computer, and the computer is awake.
 //!
-//! With fast user switching another user's session can take over the seat
-//! while this service keeps running. Device access granted by udev follows the
-//! active session, but descriptors that are already open stay valid and input
-//! from our virtual devices would reach the other user's desktop. So while our
-//! user is not in the foreground, devices are handed back to their native
-//! behaviour and actions are not performed.
+//! With fast user switching the session of somebody else can come to the front while this goes on running. What udev
+//! allows follows that, but nodes that are open stay open, and the keys that we press would reach the other desktop.
+//! So all mice are as they came until our user is back. When the computer goes to sleep, everything is let go too: a
+//! button that is down then isn't any more when it wakes up, and nobody would say so.
 
 use std::time::Duration;
 
+use futures::StreamExt;
 use tokio::sync::watch;
 use tracing::{debug, info};
+use zbus::Proxy;
 use zbus::zvariant::OwnedObjectPath;
 
 const POLL: Duration = Duration::from_secs(2);
+/// Mice need a moment as well to wake up.
+const WAKES_UP: Duration = Duration::from_millis(500);
 
-async fn property(
-    conn: &zbus::Connection,
-    path: &str,
-    interface: &str,
-    name: &str,
-) -> Option<zbus::zvariant::OwnedValue> {
-    let reply = conn
-        .call_method(
-            Some("org.freedesktop.login1"),
-            path,
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &(interface, name),
-        )
-        .await
-        .ok()?;
-    reply.body().deserialize().ok()
+const LOGIND: &str = "org.freedesktop.login1";
+
+async fn proxy<'a>(conn: &zbus::Connection, path: &'a str, interface: &'a str) -> zbus::Result<Proxy<'a>> {
+    let builder = zbus::proxy::Builder::<Proxy>::new(conn).destination(LOGIND)?.path(path)?.interface(interface)?;
+    // Not every session tells when something changes.
+    builder.cache_properties(zbus::proxy::CacheProperties::No).build().await
 }
 
-/// True when the user's graphical ("display") session is in the foreground.
-/// Falls back to the user's overall state when there is no display session.
-async fn present(conn: &zbus::Connection, user: &OwnedObjectPath) -> Option<bool> {
-    if let Some(display) = property(conn, user.as_str(), "org.freedesktop.login1.User", "Display").await {
-        if let Ok((_, session)) = <(String, OwnedObjectPath)>::try_from(display) {
-            if session.as_str() != "/" {
-                let active = property(conn, session.as_str(), "org.freedesktop.login1.Session", "Active").await?;
-                return bool::try_from(active).ok();
-            }
-        }
-    }
-    let state = property(conn, user.as_str(), "org.freedesktop.login1.User", "State").await?;
-    String::try_from(state).ok().map(|s| s == "active")
-}
-
-/// Follows logind's view of our user: "active" means one of its sessions is in
-/// the foreground. Without logind (containers, unusual setups) the user is
-/// always considered present.
-pub async fn run(active: watch::Sender<bool>) {
-    let Ok(conn) = zbus::Connection::system().await else {
-        debug!("no system bus; assuming the user is always present");
-        return;
-    };
-    let uid = unsafe { libc::getuid() };
-    let user: OwnedObjectPath = match conn
-        .call_method(
-            Some("org.freedesktop.login1"),
-            "/org/freedesktop/login1",
-            Some("org.freedesktop.login1.Manager"),
-            "GetUser",
-            &(uid,),
-        )
-        .await
-        .and_then(|m| m.body().deserialize::<OwnedObjectPath>())
+/// Whether the graphical session of the user is in front, or any of theirs if there is no graphical one.
+async fn is_in_front(conn: &zbus::Connection, user: &OwnedObjectPath) -> zbus::Result<bool> {
+    let user = proxy(conn, user.as_str(), "org.freedesktop.login1.User").await?;
+    if let Ok((_, session)) = user.get_property::<(String, OwnedObjectPath)>("Display").await
+        && session.as_str() != "/"
     {
-        Ok(path) => path,
-        Err(e) => {
-            debug!("logind does not know our user ({e}); assuming the user is always present");
-            return;
+        return proxy(conn, session.as_str(), "org.freedesktop.login1.Session").await?.get_property("Active").await;
+    }
+    Ok(user.get_property::<String>("State").await? == "active")
+}
+
+/// Without logind (in a container, say) the user counts as present.
+pub async fn run(present: watch::Sender<bool>) {
+    if let Err(e) = follow(present).await {
+        debug!("logind can't be asked who is there ({e})");
+    }
+}
+
+async fn follow(present: watch::Sender<bool>) -> zbus::Result<()> {
+    let conn = zbus::Connection::system().await?;
+    let manager = proxy(&conn, "/org/freedesktop/login1", "org.freedesktop.login1.Manager").await?;
+    let user: OwnedObjectPath = manager.call("GetUser", &(unsafe { libc::getuid() },)).await?;
+    let mut sleeps = manager.receive_signal("PrepareForSleep").await?;
+    let tell = |now: bool| {
+        if present.send_if_modified(|before| std::mem::replace(before, now) != now) {
+            info!("{}", if now { "the user is here" } else { "the user is away: all mice are as they came" });
         }
     };
     loop {
-        if let Some(now) = present(&conn, &user).await {
-            active.send_if_modified(|current| {
-                if *current != now {
-                    info!("user session {}", if now { "active again" } else { "inactive: releasing devices" });
-                    *current = now;
-                    true
-                } else {
-                    false
-                }
-            });
+        if let Ok(now) = is_in_front(&conn, &user).await {
+            tell(now);
         }
-        tokio::time::sleep(POLL).await;
+        let Ok(Some(sleep)) = tokio::time::timeout(POLL, sleeps.next()).await else { continue };
+        if sleep.body().deserialize()? {
+            tell(false);
+            sleeps.next().await;
+            tokio::time::sleep(WAKES_UP).await;
+        }
     }
 }
