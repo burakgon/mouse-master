@@ -45,7 +45,7 @@ use crate::updates::Updates;
 use crate::window::ActiveApp;
 
 #[derive(Parser, Debug)]
-#[command(name = "mouse-masterd", version, about = "Mouse Master background service")]
+#[command(name = "mouse-masterd", version = memory::VERSION, about = "Mouse Master background service")]
 struct Args {
     /// Configuration file (default: $XDG_CONFIG_HOME/mouse-master/config.toml).
     #[arg(long)]

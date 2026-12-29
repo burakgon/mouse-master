@@ -119,15 +119,18 @@ impl Client {
         self.say(json!({ "cmd": "set-general", "general": { "paused": paused } })).await.map(|_| ())
     }
 
-    /// Changes what is set for a mouse.
-    async fn change(&self, device: Option<&str>, change: impl FnOnce(&mut Value) -> Result<()>) -> Result<()> {
-        let state = self.state().await?;
-        let id = &pick(&state, device)?["id"];
-        let mut config = state["config"]["devices"][id.as_str().unwrap_or_default()].clone();
+    /// Changes what is set for a mouse, and gives back what is set then.
+    async fn change(
+        &self,
+        state: &Value,
+        mouse: &Value,
+        change: impl FnOnce(&mut Value) -> Result<()>,
+    ) -> Result<Value> {
+        let id = text(&mouse["id"]);
+        let mut config = state["config"]["devices"][id].clone();
         change(&mut config)?;
         self.say(json!({ "cmd": "set-device-config", "device": id, "deviceConfig": config })).await?;
-        println!("ok");
-        Ok(())
+        Ok(self.state().await?["config"]["devices"][id].take())
     }
 }
 
@@ -151,26 +154,54 @@ fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
+/// Whether a mouse is known not to have what a setting is about.
+fn cannot(mouse: &Value, setting: &str) -> bool {
+    // These have the same name among what it can do.
+    let abilities = ["dpi", "pointerSpeed", "scrollSpeed", "invertScroll", "smoothScroll", "smartShift", "haptics"];
+    abilities.contains(&setting) && matches!(mouse["capabilities"][setting], Value::Null | Value::Bool(false))
+}
+
 /// What its owner calls a mouse, or what it says itself.
 fn name<'a>(state: &'a Value, device: &'a Value) -> &'a str {
     let title = &state["config"]["devices"][text(&device["id"])]["title"];
     title.as_str().filter(|t| !t.is_empty()).unwrap_or(text(&device["name"]))
 }
 
-fn parse_action(s: &str) -> Result<Value> {
-    let s = s.trim();
-    if s.starts_with('{') {
-        return serde_json::from_str(s).context("This action isn’t JSON.");
-    }
-    Ok(match s {
-        "default" | "none" | "gestures" => json!({ "type": s }),
+/// What the buttons do everywhere, or while one app is in front.
+fn bindings<'a>(config: &'a mut Value, profile: Option<&str>) -> Result<&'a mut Value> {
+    let Some(p) = profile else { return Ok(&mut config["bindings"]) };
+    let mut profiles = config["profiles"].as_array_mut().into_iter().flatten();
+    let found = profiles.find(|x| x["id"] == p || text(&x["name"]).eq_ignore_ascii_case(p));
+    Ok(&mut found.with_context(|| format!("Nothing is set for {p:?}."))?["bindings"])
+}
+
+/// An action as somebody writes it. One that would do nothing on this desktop isn't taken.
+fn parse_action(state: &Value, s: &str) -> Result<Value> {
+    let action = match s.trim() {
+        s if s.starts_with('{') => serde_json::from_str(s).context("This action isn’t JSON.")?,
+        s @ ("default" | "none" | "gestures") => json!({ "type": s }),
         id if actions().iter().any(|a| a["id"] == id) => json!({ "type": "builtin", "id": id }),
         other => bail!("There is no action {other:?}. “mouse-masterctl actions” lists them."),
-    })
+    };
+    let kind = text(&action["type"]);
+    let id = if kind == "builtin" { text(&action["id"]) } else { kind };
+    if matches!(kind, "builtin" | "text" | "shortcut") && !works(state, id) {
+        bail!("That does nothing on this desktop: {}.", describe(&action));
+    }
+    Ok(action)
 }
 
 fn actions() -> Vec<Value> {
     serde_json::from_str(ACTIONS).unwrap_or_default()
+}
+
+fn works(state: &Value, id: &str) -> bool {
+    state["actions"].as_array().is_some_and(|here| here.iter().any(|a| a == id))
+}
+
+/// Some have a name of their own on Linux.
+fn called(action: &Value) -> &str {
+    action["linux"].as_str().unwrap_or(text(&action["name"]))
 }
 
 fn style(code: &str, text: &str) -> String {
@@ -219,7 +250,7 @@ fn describe(action: &Value) -> String {
         "none" => "nothing".into(),
         "builtin" => {
             let id = text(&action["id"]);
-            actions().iter().find(|a| a["id"] == id).map_or(id, |a| text(&a["name"])).to_string()
+            actions().iter().find(|a| a["id"] == id).map_or(id, called).to_string()
         }
         "keys" => {
             let keys = action["keys"].as_array().into_iter().flatten().map(|k| key_label(text(k)));
@@ -390,44 +421,56 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Set { device, settings } => {
+            let state = client.state().await?;
+            let mouse = pick(&state, device.as_deref())?;
+            let pairs = settings.iter().map(|s| s.split_once('=').with_context(|| format!("{s:?} isn’t key=value.")));
+            let pairs = pairs.collect::<Result<Vec<_>>>()?;
+            if let Some((key, _)) = pairs.iter().find(|(key, v)| *v != "null" && cannot(mouse, key)) {
+                bail!("{} can’t do that: “{key}”.", name(&state, mouse));
+            }
             let change = |config: &mut Value| {
-                for pair in settings {
-                    let (key, v) = pair.split_once('=').with_context(|| format!("{pair:?} isn’t key=value."))?;
+                for (key, v) in &pairs {
                     config["settings"][key] = serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string()));
                 }
                 Ok(())
             };
-            client.change(device.as_deref(), change).await?;
+            let now = client.change(&state, mouse, change).await?;
+            for (key, v) in pairs {
+                match &now["settings"][key] {
+                    Value::Null if v != "null" => bail!("There is no setting “{key}”."),
+                    kept => println!("{key}={kept}"),
+                }
+            }
         }
         Cmd::Bind { device, profile, control, action } => {
-            let action = parse_action(&action)?;
+            let state = client.state().await?;
+            let mouse = pick(&state, device.as_deref())?;
+            let action = parse_action(&state, &action)?;
+            let controls = mouse["controls"].as_array().into_iter().flatten().map(|c| text(&c["key"]));
+            let controls: Vec<_> = controls.collect();
+            // The others are known once they have been pressed.
+            if !controls.contains(&control.as_str()) && !control.starts_with("button-") {
+                bail!("{} has no “{control}”, but {}.", name(&state, mouse), controls.join(", "));
+            }
             let change = |config: &mut Value| {
-                let bindings = match profile {
-                    None => &mut config["bindings"],
-                    Some(p) => {
-                        let mut profiles = config["profiles"].as_array_mut().into_iter().flatten();
-                        let found = profiles.find(|x| x["id"] == *p || text(&x["name"]).eq_ignore_ascii_case(&p));
-                        &mut found.with_context(|| format!("Nothing is set for {p:?}."))?["bindings"]
-                    }
-                };
-                bindings["buttons"][control] = action;
+                bindings(config, profile.as_deref())?["buttons"][&control] = action;
                 Ok(())
             };
-            client.change(device.as_deref(), change).await?;
+            let mut now = client.change(&state, mouse, change).await?;
+            println!("{control}: {}", describe(&bindings(&mut now, profile.as_deref())?["buttons"][&control]));
         }
         Cmd::Run { device, action } => {
-            let mut request = json!({ "cmd": "run-action", "action": parse_action(&action)? });
+            let state = client.state().await?;
+            let mut request = json!({ "cmd": "run-action", "action": parse_action(&state, &action)? });
             if let Some(device) = device {
-                request["device"] = pick(&client.state().await?, Some(&device))?["id"].clone();
+                request["device"] = pick(&state, Some(&device))?["id"].clone();
             }
             client.say(request).await?;
         }
         Cmd::Actions => {
             let state = client.state().await?;
-            for a in
-                actions().iter().filter(|a| state["actions"].as_array().is_some_and(|here| here.contains(&a["id"])))
-            {
-                println!("{:<26} {}", text(&a["id"]), text(&a["name"]));
+            for a in actions().iter().filter(|a| works(&state, text(&a["id"]))) {
+                println!("{:<26} {}", text(&a["id"]), called(a));
             }
         }
         Cmd::Pause => client.pause(true).await?,
