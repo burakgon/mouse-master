@@ -65,12 +65,12 @@ impl Shared {
     }
 }
 
-/// Waits until nobody on the bus has this name.
-pub async fn gone(conn: &zbus::Connection, name: &str) -> zbus::Result<()> {
+/// Waits until somebody on the bus has this name, or until nobody has it any more.
+pub async fn until(conn: &zbus::Connection, name: &str, is_there: bool) -> zbus::Result<()> {
     let bus = zbus::fdo::DBusProxy::new(conn).await?;
     let mut changes = bus.receive_name_owner_changed_with_args(&[(0, name)]).await?;
-    // It may be gone already.
-    while bus.name_has_owner(name.try_into()?).await? {
+    // It may be so already.
+    while bus.name_has_owner(name.try_into()?).await? != is_there {
         changes.next().await;
     }
     Ok(())
@@ -78,7 +78,7 @@ pub async fn gone(conn: &zbus::Connection, name: &str) -> zbus::Result<()> {
 
 /// Waits until a client has left the bus, and forgets it.
 async fn see_off(conn: zbus::Connection, shared: Arc<Shared>, client: String) {
-    if let Err(e) = gone(&conn, &client).await {
+    if let Err(e) = until(&conn, &client, false).await {
         warn!("cannot see when {client} leaves: {e}");
     }
     shared.leaves(&client);
@@ -90,7 +90,7 @@ pub async fn close_window(conn: &zbus::Connection) {
     const PATH: &str = "/io/github/burakgon/MouseMaster/Window";
     let closed = async {
         conn.call_method(Some(NAME), PATH, Some("io.github.burakgon.MouseMaster.Window1"), "Leave", &()).await?;
-        gone(conn, NAME).await
+        until(conn, NAME, false).await
     };
     if let Err(e) = tokio::time::timeout(Duration::from_secs(2), closed).await {
         debug!("the window stays: {e}");

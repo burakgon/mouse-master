@@ -109,9 +109,13 @@ async fn run(args: Args) -> Result<()> {
     let lazy = (!args.demo).then(input::LazyInput::new);
     let input = lazy.clone().map(|i| i as input::SharedInput);
 
-    let conn = zbus::Connection::session().await.context("connecting to the session bus")?;
-    let (desktop_tx, desktop_rx) = watch::channel(env::detect(&conn).await);
     let (window_tx, window_rx) = watch::channel(ActiveApp::default());
+    // With something to serve from the start it listens before anybody can see its name. Otherwise the first call could
+    // get lost.
+    let tracker = dbus::TrackerIface { app_tx: window_tx.clone() };
+    let conn = zbus::connection::Builder::session()?.serve_at(dbus::OBJECT_PATH, tracker)?.build().await;
+    let conn = conn.context("connecting to the session bus")?;
+    let (desktop_tx, desktop_rx) = watch::channel(env::detect(&conn).await);
     let (app_tx, app_rx) = watch::channel(ActiveApp::default());
     let (follows_tx, follows_rx) = watch::channel(true);
     let (present_tx, present_rx) = watch::channel(true);
@@ -156,7 +160,6 @@ async fn run(args: Args) -> Result<()> {
 
     let daemon = dbus::DaemonIface { shared: shared.clone(), turns: Default::default() };
     conn.object_server().at(dbus::OBJECT_PATH, daemon).await?;
-    conn.object_server().at(dbus::OBJECT_PATH, dbus::TrackerIface { app_tx: window_tx.clone() }).await?;
     let reply = conn
         .request_name_with_flags(dbus::BUS_NAME, zbus::fdo::RequestNameFlags::DoNotQueue.into())
         .await
@@ -168,7 +171,7 @@ async fn run(args: Args) -> Result<()> {
     tokio::spawn(dbus::tell(conn.clone(), shared.clone()));
     tokio::spawn(memory::keep(shared.clone()));
     tokio::spawn(conflicts::watch(shared.clone()));
-    tokio::spawn(tray::run(shared.clone()));
+    tokio::spawn(tray::run(shared.clone(), conn.clone()));
     tokio::spawn(updates::run(shared.clone()));
     if let Some(before) = &shared.memory.updated_from {
         info!("an update: {before} ran here before");

@@ -934,6 +934,10 @@ mod tests {
         assert_eq!(got[0], Some((id::REPROG_CONTROLS_V4, reprog_controls::Event::DivertedButtons(vec![0x00C3]))));
         assert_eq!(got[1], Some((id::REPROG_CONTROLS_V4, reprog_controls::Event::RawXy { dx: 3, dy: -4 })));
         assert_eq!(got[2], Some((id::REPROG_CONTROLS_V4, reprog_controls::Event::DivertedButtons(vec![]))));
+
+        // The mouse isn't simulated any more, and nobody goes on reading.
+        drop(sim);
+        assert!(tokio::time::timeout(Duration::from_secs(1), events.recv()).await.unwrap().is_none());
     }
 
     #[tokio::test]

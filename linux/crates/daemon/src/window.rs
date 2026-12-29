@@ -150,7 +150,7 @@ pub async fn run(
                     continue;
                 }
                 // Activations arrive through D-Bus; wait until KWin goes away.
-                if let Err(e) = dbus::gone(&conn, "org.kde.KWin").await {
+                if let Err(e) = dbus::until(&conn, "org.kde.KWin", false).await {
                     debug!("cannot see when KWin goes: {e}");
                 }
             }

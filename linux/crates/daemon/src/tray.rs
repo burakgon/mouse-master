@@ -13,6 +13,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tracing::debug;
 
 use crate::contract::{Phase, Request, State};
+use crate::dbus;
 use crate::devices::snapshot::DeviceSnapshot;
 use crate::devices::{DaemonEvent, Shared};
 use crate::memory::VERSION;
@@ -171,7 +172,11 @@ impl Tray for Symbol {
 }
 
 /// Keeps the symbol true, and there for as long as it is wanted.
-pub async fn run(shared: Arc<Shared>) {
+pub async fn run(shared: Arc<Shared>, conn: zbus::Connection) {
+    // `ksni` looks for it once and listens a moment later. Whoever came in between would never hear of the symbol.
+    if let Err(e) = dbus::until(&conn, "org.kde.StatusNotifierWatcher", true).await {
+        return debug!("there is no symbol in the tray: {e}");
+    }
     let mut events = shared.events.subscribe();
     let (mut symbol, mut shown): (Option<ksni::Handle<Symbol>>, _) = (None, None);
     loop {

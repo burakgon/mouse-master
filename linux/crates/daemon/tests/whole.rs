@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use zbus::Connection;
+use zbus::object_server::Interface;
 use zbus::zvariant::{OwnedValue, Value as Variant};
 
 const SERVICE: &str = "io.github.burakgon.MouseMaster.Daemon";
@@ -94,12 +95,17 @@ impl Desk {
         bus.name_has_owner(name.try_into().unwrap()).await.unwrap()
     }
 
+    /// Another program, there for as long as this is kept. It listens before anybody can see its name.
+    async fn program(&self, name: &'static str, path: &'static str, answers: impl Interface) -> Connection {
+        let address = format!("unix:path={}", self.file("bus").display());
+        let program = zbus::connection::Builder::address(address.as_str()).unwrap().name(name).unwrap();
+        program.serve_at(path, answers).unwrap().build().await.unwrap()
+    }
+
     /// From now on somebody draws symbols. Tells which ones there are.
-    async fn draws(&self) -> mpsc::UnboundedReceiver<String> {
+    async fn draws(&self) -> (Connection, mpsc::UnboundedReceiver<String>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        self.bus.object_server().at("/StatusNotifierWatcher", Watcher(tx)).await.unwrap();
-        self.bus.request_name(WATCHER).await.unwrap();
-        rx
+        (self.program(WATCHER, "/StatusNotifierWatcher", Watcher(tx)).await, rx)
     }
 
     async fn symbol(&self, item: &str, property: &str) -> OwnedValue {
@@ -173,7 +179,7 @@ async fn a_symbol_in_the_tray() {
     let desk = Desk::new().await;
     let mut service = desk.service(&[]).await;
     // Nobody draws symbols yet, and that is no trouble. Then somebody does.
-    let mut symbols = desk.draws().await;
+    let (_panel, mut symbols) = desk.draws().await;
     let next = async |symbols: &mut mpsc::UnboundedReceiver<String>| {
         tokio::time::timeout(Duration::from_secs(5), symbols.recv()).await.expect("a symbol").unwrap()
     };
@@ -216,8 +222,7 @@ async fn a_symbol_in_the_tray() {
     let item = next(&mut symbols).await;
 
     // The window would have the service come back, so it goes first.
-    desk.bus.object_server().at("/io/github/burakgon/MouseMaster/Window", Window).await.unwrap();
-    desk.bus.request_name(WINDOW).await.unwrap();
+    let _window = desk.program(WINDOW, "/io/github/burakgon/MouseMaster/Window", Window).await;
     desk.click(&item, "Quit Mouse Master").await;
     let ended = until("the end", async || service.0.try_wait().unwrap()).await;
     assert!(ended.success() && !desk.is_there(WINDOW).await);
@@ -264,7 +269,7 @@ async fn newer_versions() {
     let file = settled(desk.dir.path());
     std::fs::write(desk.file("config.toml"), "[general]\ncheckForUpdates = false\n").unwrap();
     let service = desk.service(&[("MOUSE_MASTER_FEED", &address)]).await;
-    let mut symbols = desk.draws().await;
+    let (_panel, mut symbols) = desk.draws().await;
     let item = symbols.recv().await.unwrap();
     let update = async || desk.state().await.unwrap()["update"].take();
     assert_eq!(update().await["phase"], "idle");

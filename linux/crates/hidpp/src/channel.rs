@@ -319,7 +319,8 @@ async fn reader_task(inner: Arc<Inner>, events: mpsc::UnboundedSender<Report>) {
     let mut buf = [0u8; 64];
     loop {
         match inner.hidraw.read(&mut buf).await {
-            Ok(0) => continue,
+            // The other end is closed, and stays so. Only a simulated node ends like this.
+            Ok(0) => break,
             Ok(n) => {
                 let Some(report) = Report::parse(&buf[..n]) else { continue };
                 if inner.complete(&report) {
