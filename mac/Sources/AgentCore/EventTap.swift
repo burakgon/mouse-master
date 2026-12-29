@@ -28,10 +28,13 @@ final class EventTap: @unchecked Sendable {
     private var wanted: CGEventMask = 0
     private var following = false
 
+    /// Whose events are those of a hand: the system's own, which has the number 0.
+    private let hand: Int64
     private let carryOut: @MainActor (String, [TapOrder]) -> Void
     private lazy var loop: CFRunLoop = startThread()
 
-    init(carryOut: @escaping @MainActor (String, [TapOrder]) -> Void) {
+    init(hand: Int64 = 0, carryOut: @escaping @MainActor (String, [TapOrder]) -> Void) {
+        self.hand = hand
         self.carryOut = carryOut
     }
 
@@ -45,7 +48,7 @@ final class EventTap: @unchecked Sendable {
         self.owners = owners
         for id in Array(mice.keys) where plans[id] == nil {
             var gone = mice.removeValue(forKey: id)
-            hand(id, gone?.letGo() ?? [])
+            pass(id, gone?.letGo() ?? [])
         }
         for (id, plan) in plans { mice[id, default: TapMouse(plan: plan)].plan = plan }
         if let known = last, !owners.values.contains(known) { last = nil }
@@ -129,11 +132,11 @@ final class EventTap: @unchecked Sendable {
             return asItIs
         }
         // What a program has made up, Mouse Master included, isn't the hand.
-        guard event.getIntegerValueField(.eventSourceUnixProcessID) == 0, let what = TapEvent(type, event) else { return asItIs }
+        guard event.getIntegerValueField(.eventSourceUnixProcessID) == hand, let what = TapEvent(type, event) else { return asItIs }
         lock.lock()
         defer { lock.unlock() }
         guard let id = mouse(of: event), let (verdict, orders) = mice[id]?.take(what, time: ProcessInfo.processInfo.systemUptime) else { return asItIs }
-        hand(id, orders)
+        pass(id, orders)
         if case .down = what, verdict == .swallow { origin = event.location }
         follow()
         switch verdict {
@@ -155,7 +158,7 @@ final class EventTap: @unchecked Sendable {
         }
     }
 
-    private func hand(_ id: String, _ orders: [TapOrder]) {
+    private func pass(_ id: String, _ orders: [TapOrder]) {
         guard !orders.isEmpty else { return }
         DispatchQueue.main.async { MainActor.assumeIsolated { self.carryOut(id, orders) } }
     }
@@ -188,7 +191,7 @@ final class EventTap: @unchecked Sendable {
         defer { lock.unlock() }
         port.map { CGEvent.tapEnable(tap: $0, enable: true) }
         for id in Array(mice.keys) {
-            hand(id, mice[id]!.letGo { CGEventSource.buttonState(.hidSystemState, button: CGMouseButton(rawValue: UInt32($0))!) })
+            pass(id, mice[id]!.letGo { CGEventSource.buttonState(.hidSystemState, button: CGMouseButton(rawValue: UInt32($0))!) })
         }
         following = false
         follow()

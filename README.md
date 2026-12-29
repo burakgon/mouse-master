@@ -34,9 +34,10 @@ Some mice can do more, and there Mouse Master speaks their own language. So far 
 | Hold a button and move | ● | ● |
 | A setup for each app | ● | ● |
 | Pointer speed | ● | ● the sensor's own, up to 8000 dpi |
-| Smooth scrolling, its speed and direction | ● on a Mac | ● |
-| Wheel that turns freely, and when | | ● |
-| Battery, several computers, haptics | | ● |
+| How far the wheel goes, and which way round | ● | ● |
+| Smooth scrolling | ● on a Mac | ● |
+| Battery | ● where the system knows it | ● |
+| Wheel that turns freely, several computers, haptics | | ● |
 
 [Which mice, and what we know about them](docs/mice.md)
 

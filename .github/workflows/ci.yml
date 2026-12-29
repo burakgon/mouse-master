@@ -1,0 +1,87 @@
+# Tests what was touched, side by side. On main it also makes the file for Linux from what was tested, and that very
+# file is published later (scripts/release.sh), so nothing is ever built twice.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  touched:
+    name: What was touched
+    runs-on: ubuntu-latest
+    outputs:
+      window: ${{ steps.look.outputs.window }}
+      mac: ${{ steps.look.outputs.mac }}
+      linux: ${{ steps.look.outputs.linux }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: look
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Without something to compare with, and for a new version, everything counts as touched.
+          files=$(git diff --name-only "$BEFORE" HEAD 2>/dev/null || echo VERSION)
+          echo "$files"
+          touched() { grep -Eq "^(VERSION$|\.github/|$1)" <<< "$files" && echo true || echo false; }
+          {
+            echo "window=$(touched '(ui|contract)/|CHANGELOG\.md$')"
+            echo "mac=$(touched '(mac|ui|contract)/')"
+            echo "linux=$(touched '(linux|ui|contract)/')"
+          } >> "$GITHUB_OUTPUT"
+
+  window:
+    name: Window
+    needs: touched
+    if: needs.touched.outputs.window == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+
+  mac:
+    name: Mac
+    needs: touched
+    if: needs.touched.outputs.mac == 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Use the newest Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -vi -e beta -e candidate | sort -V | tail -1)"
+          swift --version
+      - run: swift test --package-path mac --parallel --skip LiveTapTests
+      # Real clicks through a real system, which nobody wants on the computer they sit at.
+      - run: swift test --package-path mac --skip-build --filter LiveTapTests
+        env:
+          MOUSE_MASTER_LIVE: 1
+      - run: CODESIGN_IDENTITY=- mac/scripts/build.sh
