@@ -1,0 +1,77 @@
+# Every version once it is out, as people get it: it opens for somebody new, and whoever has an older one gets it. Nobody waits
+# for this. It only tells us soon if something is wrong.
+name: What is out
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  mac:
+    name: Mac, ${{ matrix.who }}
+    runs-on: macos-26
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        who: [somebody new, from the version before, from 1.1.0]
+    env:
+      WHO: ${{ matrix.who }}
+    steps:
+      - run: |
+          read -r new before < <(gh release list --exclude-drafts --exclude-pre-releases --limit 2 --json tagName --jq 'map(.tagName) | join(" ")')
+          case $WHO in
+            *new) from=$new ;;
+            *before) from=$before ;;
+            *) from=v1.1.0 ;;
+          esac
+          echo "$from becomes $new"
+          gh release download "$from" --pattern Mouse-Master.zip
+          ditto -x -k Mouse-Master.zip /Applications
+          app="/Applications/Mouse Master.app"
+          says() { "$app/Contents/Helpers/mmctl" "$@" 2>&1; }
+          runs() { says status | grep -q "agent ${1#v}$"; }
+          within() { local n=$1; shift; for _ in $(seq $((n * 2))); do "$@" && return; sleep 0.5; done; says status; says update; return 1; }
+
+          # As if a browser had fetched it.
+          xattr -w com.apple.quarantine "0083;00000000;Safari;" "$app"
+          spctl --assess --type execute -vv "$app"
+          xattr -dr com.apple.quarantine "$app"
+          open "$app"
+          within 30 runs "$from"
+
+          case $WHO in
+            *new) sleep 5 ;;
+            # It asks whether to update, and this is a yes. Up to 2.0.0 it finds nothing if too many ask GitHub from the address of
+            # this computer, which isn't its fault.
+            *1.1.0) says update install || { says update | grep "limiting requests" && exit 0; } ;;
+            # The others do it by themselves as soon as the window is closed and nobody touches the mouse.
+            *) pkill -f "MacOS/Mouse Master$" ;;
+          esac
+          within 90 runs "$new"
+          spctl --assess --type execute -vv "$app"
+          says update
+          ! ls ~/Library/Logs/DiagnosticReports | grep -i "mouse master"
+
+  linux:
+    name: Linux, from the version before
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # With the real signature, on each of the systems.
+      - run: |
+          read -r new before < <(gh release list --exclude-drafts --exclude-pre-releases --limit 2 --json tagName --jq 'map(.tagName) | join(" ")')
+          echo "$before becomes $new"
+          gh release download "$before" --pattern '*.AppImage' --dir before
+          gh release download "$new" --pattern '*.AppImage*' --dir new
+          sudo apparmor_parser -R /etc/apparmor.d/fusermount3 || true
+          linux/packaging/starts.sh before/*.AppImage new/*.AppImage

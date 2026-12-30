@@ -175,9 +175,9 @@ jobs:
           RUN: ${{ github.run_id }}
         run: |
           until gh run download "$RUN" --name linux --dir file 2>/dev/null; do
-            made=$(gh run view "$RUN" --json jobs --jq '.jobs[] | select(.name == "Linux, the file").conclusion')
-            [[ $made != failure && $made != cancelled ]] || { echo "There is no file"; exit 1; }
-            sleep 2
+            made=$(gh run view "$RUN" --json jobs --jq '.jobs[] | select(.name == "Linux, the file").conclusion' || true)
+            [[ -z $made || $made == success ]] || { echo "There is no file"; exit 1; }
+            sleep 4
           done
           chmod +x file/*
       # The Ubuntu around them would only let its own fusermount3 mount a file.
